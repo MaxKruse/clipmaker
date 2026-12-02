@@ -104,6 +104,13 @@ export interface ClipSpec {
   crop: CropBox | null;
   formats: Format[];
   audio: boolean;
+  /**
+   * 0.5s ease-in/out fade on both edges of every tier of this clip
+   * (video, plus the mp4's audio) - off by default. On clips shorter
+   * than 1s each edge is clamped to half the clip (comboFade), so the
+   * in and out fades never overlap past the midpoint.
+   */
+  fade: boolean;
   fps: number;
   quality: QualityOpts;
   anim: AnimOpts;
@@ -169,6 +176,7 @@ export function defaultClip(note = "", d: ClipDefaults = defaultClipDefaults()):
     crop: null,
     formats: [...d.formats],
     audio: d.audio,
+    fade: false,
     fps: d.fps,
     quality: { ...d.quality },
     anim: { ...d.anim },

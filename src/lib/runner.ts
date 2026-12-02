@@ -226,7 +226,10 @@ async function cutIntermediate(video: VideoInfo, job: Job, inter: string) {
   await runTracked(
     job,
     findBin("ffmpeg"),
-    buildGifStage1Args({ in: video.path, out: inter, start, dur, fps: clip.anim.fps, crop: clip.crop }),
+    buildGifStage1Args({
+      in: video.path, out: inter, start, dur, fps: clip.anim.fps, crop: clip.crop,
+      fade: clip.fade ? comboFade(dur) : 0,
+    }),
     dur,
   );
 }
@@ -442,6 +445,7 @@ async function encodeMp4(video: VideoInfo, job: Job, outDir: string) {
       fps: clip.fps,
       kbit,
       audio: clip.audio && video.hasAudio,
+      fade: clip.fade ? comboFade(dur) : 0,
       crop: clip.crop,
       encoder,
     });

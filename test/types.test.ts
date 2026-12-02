@@ -17,6 +17,10 @@ test("defaultClip: MP4 defaults to 60 fps", () => {
   expect(defaultClip().fps).toBe(60);
 });
 
+test("defaultClip: the 0.5s fade in/out is off by default", () => {
+  expect(defaultClip().fade).toBe(false);
+});
+
 test("defaultClip: GIF/AVIF anim fps defaults to 30", () => {
   expect(defaultClip().anim).toEqual({ fps: 30, maxMB: 48, maxEdge: 1000 });
 });

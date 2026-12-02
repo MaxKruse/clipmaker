@@ -40,6 +40,7 @@ export function toClip(raw: unknown, v: { duration: number; width: number; heigh
     crop,
     formats,
     audio: Boolean(r?.audio),
+    fade: r?.fade === true,
     fps,
     quality,
     anim,

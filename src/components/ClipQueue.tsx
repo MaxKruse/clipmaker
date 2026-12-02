@@ -55,6 +55,7 @@ export function ClipQueue({
               {formatTime(c.start)} - {formatTime(c.end)}
             </span>
             {c.crop && <span className="chip">crop</span>}
+            {c.fade && <span className="chip">fade</span>}
             {c.formats.map((f) => (
               <span key={f} className="chip">
                 {f}

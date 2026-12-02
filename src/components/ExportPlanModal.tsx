@@ -177,6 +177,7 @@ export function ExportPlanModal({ clips, videoFps, onClose, onStart }: Props) {
                         {formatTime(c.start)} - {formatTime(c.end)}
                       </span>
                       {c.crop && <span className="chip shrink-0">crop</span>}
+                      {c.fade && <span className="chip shrink-0">fade</span>}
                       {c.formats.map((f) => (
                         <span key={f} className="chip shrink-0">
                           {f}

@@ -15,8 +15,25 @@ export interface Mp4Args {
   fps: number;
   kbit: number;
   audio: boolean;
+  /** Per-edge fade seconds (0 = off), pre-clamped by comboFade. */
+  fade: number;
   crop: CropBox | null;
   encoder: Mp4Encoder;
+}
+
+/**
+ * The per-edge ease-in/out fade filter pairs for a `dur`-second cut
+ * (0 = none): the out fade starts at dur - fade, floored so a pre-clamped
+ * short clip never yields a negative start.
+ */
+function fadeFilters(dur: number, fade: number): { v: string[]; a: string[] } {
+  if (fade <= 0) return { v: [], a: [] };
+  const st = fmt(Math.max(0, dur - fade));
+  const d = fmt(fade);
+  return {
+    v: [`fade=t=in:st=0:d=${d}`, `fade=t=out:st=${st}:d=${d}`],
+    a: [`afade=t=in:st=0:d=${d}`, `afade=t=out:st=${st}:d=${d}`],
+  };
 }
 
 /**
@@ -49,7 +66,8 @@ function mp4VideoEncoderArgs(encoder: Mp4Encoder, kbit: number): string[] {
  * output -t does the final cut. Never stream-copied (the "empty tail" bug).
  */
 export function buildMp4Args(s: Mp4Args): string[] {
-  const vf = [cropFilter(s.crop), `fps=${s.fps}`, "setpts=PTS-STARTPTS"]
+  const fades = fadeFilters(s.dur, s.fade);
+  const vf = [cropFilter(s.crop), `fps=${s.fps}`, ...fades.v, "setpts=PTS-STARTPTS"]
     .filter(Boolean)
     .join(",");
   const a = [
@@ -59,7 +77,11 @@ export function buildMp4Args(s: Mp4Args): string[] {
   ];
   a.push(...mp4VideoEncoderArgs(s.encoder, s.kbit));
   if (s.audio) {
-    a.push("-af", "asetpts=PTS-STARTPTS,apad", "-c:a", "aac", "-b:a", "192k", "-ar", "48000");
+    a.push(
+      "-af",
+      `asetpts=PTS-STARTPTS,apad${fades.a.length ? "," + fades.a.join(",") : ""}`,
+      "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+    );
   } else {
     a.push("-an");
   }
@@ -70,9 +92,11 @@ export function buildMp4Args(s: Mp4Args): string[] {
 /**
  * Animated stage 1: temp FULL-RES mp4 cut straight from the source,
  * re-timed to the anim fps, with the clip's audio (the sharable mp4
- * copies it; a silent source just has no audio stream). Both tiers are
- * derived from it: the full-quality output directly, the sharable one
- * downscaled per rung.
+ * copies it; a silent source just has no audio stream). The clip's fade
+ * is baked in here so EVERY tier derived from the cut (gif, avif,
+ * sharable mp4 - video, plus the sharable's audio) carries it. Both
+ * tiers are derived from it: the full-quality output directly, the
+ * sharable one downscaled per rung.
  */
 export function buildGifStage1Args(s: {
   in: string;
@@ -81,17 +105,22 @@ export function buildGifStage1Args(s: {
   dur: number;
   fps: number;
   crop: CropBox | null;
+  /** Per-edge fade seconds (0 = off), pre-clamped by comboFade. */
+  fade: number;
 }): string[] {
-  const vf = [cropFilter(s.crop), `fps=${s.fps}`]
+  const fades = fadeFilters(s.dur, s.fade);
+  const vf = [cropFilter(s.crop), `fps=${s.fps}`, ...fades.v]
     .filter(Boolean)
     .join(",");
-  return [
+  const a = [
     "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
     "-ss", fmt(s.start), "-i", s.in, "-t", fmt(s.dur),
     "-vf", vf,
     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p",
-    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", s.out,
   ];
+  if (fades.a.length) a.push("-af", fades.a.join(","));
+  a.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", s.out);
+  return a;
 }
 
 /** GIF stage 2: per-clip palette from the temp mp4 (never the VOD). */

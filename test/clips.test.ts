@@ -50,6 +50,13 @@ test("migrates the legacy gif options key to anim (fps defaults to 30)", () => {
   expect(c.anim).toEqual({ fps: 30, maxMB: 25, maxEdge: 768 });
 });
 
+test("fade is on only for an explicit true (missing or garbage fall back to off)", () => {
+  expect(toClip({ start: 0, end: 5, formats: ["mp4"], fade: true }, v).fade).toBe(true);
+  expect(toClip({ start: 0, end: 5, formats: ["mp4"] }, v).fade).toBe(false);
+  expect(toClip({ start: 0, end: 5, formats: ["mp4"], fade: "yes" }, v).fade).toBe(false);
+  expect(toClip({ start: 0, end: 5, formats: ["mp4"], fade: 1 }, v).fade).toBe(false);
+});
+
 test("rejects non-numeric start/end", () => {
   expect(() => toClip({ start: "x", end: 5 }, v)).toThrow();
 });

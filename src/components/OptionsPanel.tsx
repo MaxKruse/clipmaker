@@ -164,6 +164,19 @@ export function OptionsPanel({
             </button>
           ))}
         </div>
+        <label
+          className="flex cursor-pointer items-center gap-2 text-sm"
+          title="Fades the clip in and out over 0.5s on every export (the mp4's audio fades with it). On clips shorter than 1s each fade is clamped to half the clip."
+        >
+          <input
+            type="checkbox"
+            className="size-4 accent-accent"
+            checked={draft.fade}
+            onChange={(e) => onChange({ fade: e.target.checked })}
+          />
+          Fade in/out
+          <span className="text-[11px] text-muted">(0.5s)</span>
+        </label>
       </Section>
 
       {draft.formats.includes("mp4") && (

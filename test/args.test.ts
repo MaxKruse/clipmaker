@@ -26,6 +26,7 @@ describe("buildMp4Args (nvenc, audio, crop)", () => {
         fps: 30,
         kbit: 2500,
         audio: true,
+        fade: 0,
         crop: CROP,
         encoder: "h264_nvenc",
       }),
@@ -45,7 +46,7 @@ describe("buildMp4Args (nvenc, audio, crop)", () => {
   test("no crop -> plain fps+setpts filter", () => {
     const args = buildMp4Args({
       in: "in.mp4", out: "out.mp4", start: 0, dur: 10, fps: 25,
-      kbit: 2500, audio: true, crop: null, encoder: "h264_nvenc",
+      kbit: 2500, audio: true, fade: 0, crop: null, encoder: "h264_nvenc",
     });
     expect(args).toContain("-vf");
     expect(args[args.indexOf("-vf") + 1]).toBe("fps=25,setpts=PTS-STARTPTS");
@@ -54,7 +55,7 @@ describe("buildMp4Args (nvenc, audio, crop)", () => {
   test("tilted crop -> the straighten recipe is prepended before fps", () => {
     const args = buildMp4Args({
       in: "in.mp4", out: "out.mp4", start: 0, dur: 10, fps: 30,
-      kbit: 2500, audio: false, crop: { x: 460, y: 180, w: 1000, h: 540, angle: 5 }, encoder: "h264_nvenc",
+      kbit: 2500, audio: false, fade: 0, crop: { x: 460, y: 180, w: 1000, h: 540, angle: 5 }, encoder: "h264_nvenc",
     });
     const vf = args[args.indexOf("-vf") + 1];
     expect(vf.startsWith("crop=1044:626:438:136,rotate=-0.08726")).toBe(true);
@@ -64,7 +65,7 @@ describe("buildMp4Args (nvenc, audio, crop)", () => {
   test("audio off -> -an, no aac chain", () => {
     const args = buildMp4Args({
       in: "in.mp4", out: "out.mp4", start: 0, dur: 10, fps: 30,
-      kbit: 2500, audio: false, crop: null, encoder: "h264_nvenc",
+      kbit: 2500, audio: false, fade: 0, crop: null, encoder: "h264_nvenc",
     });
     expect(args).toContain("-an");
     expect(args).not.toContain("-c:a");
@@ -74,7 +75,7 @@ describe("buildMp4Args (nvenc, audio, crop)", () => {
   test("x264 fallback encoder", () => {
     const args = buildMp4Args({
       in: "in.mp4", out: "out.mp4", start: 0, dur: 10, fps: 30,
-      kbit: 1234, audio: true, crop: null, encoder: "libx264",
+      kbit: 1234, audio: true, fade: 0, crop: null, encoder: "libx264",
     });
     const iv = args.indexOf("-c:v");
     expect(args.slice(iv, iv + 10)).toEqual([
@@ -87,9 +88,32 @@ describe("buildMp4Args (nvenc, audio, crop)", () => {
   test("audio on a silent source still pads audio", () => {
     const args = buildMp4Args({
       in: "in.mp4", out: "out.mp4", start: 1, dur: 5, fps: 30,
-      kbit: 1000, audio: true, crop: null, encoder: "libx264",
+      kbit: 1000, audio: true, fade: 0, crop: null, encoder: "libx264",
     });
     expect(args).toContain("asetpts=PTS-STARTPTS,apad");
+  });
+
+  test("fade on: video + audio ease in/out, the out fade starts at dur - fade", () => {
+    const args = buildMp4Args({
+      in: "in.mp4", out: "out.mp4", start: 0, dur: 4, fps: 30,
+      kbit: 2500, audio: true, fade: 0.5, crop: null, encoder: "libx264",
+    });
+    expect(args[args.indexOf("-vf") + 1]).toBe(
+      "fps=30,fade=t=in:st=0:d=0.5,fade=t=out:st=3.5:d=0.5,setpts=PTS-STARTPTS",
+    );
+    expect(args[args.indexOf("-af") + 1]).toBe(
+      "asetpts=PTS-STARTPTS,apad,afade=t=in:st=0:d=0.5,afade=t=out:st=3.5:d=0.5",
+    );
+  });
+
+  test("fade on a sub-second clip: the clamped edge never yields a negative start", () => {
+    const args = buildMp4Args({
+      in: "in.mp4", out: "out.mp4", start: 0, dur: 0.2, fps: 30,
+      kbit: 2500, audio: true, fade: 0.1, crop: null, encoder: "libx264",
+    });
+    expect(args[args.indexOf("-vf") + 1]).toBe(
+      "fps=30,fade=t=in:st=0:d=0.1,fade=t=out:st=0.1:d=0.1,setpts=PTS-STARTPTS",
+    );
   });
 });
 
@@ -97,7 +121,7 @@ describe("buildGifStage1Args", () => {
   test("cut a FULL-RES temp mp4 from source with crop (no downscale)", () => {
     expect(
       buildGifStage1Args({
-        in: "vod.mp4", out: "inter.mp4", start: 30, dur: 10, crop: CROP, fps: 30,
+        in: "vod.mp4", out: "inter.mp4", start: 30, dur: 10, crop: CROP, fps: 30, fade: 0,
       }),
     ).toEqual([
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
@@ -109,14 +133,22 @@ describe("buildGifStage1Args", () => {
   });
 
   test("no crop -> fps only", () => {
-    const args = buildGifStage1Args({ in: "a.mp4", out: "b.mp4", start: 0, dur: 5, crop: null, fps: 30 });
+    const args = buildGifStage1Args({ in: "a.mp4", out: "b.mp4", start: 0, dur: 5, crop: null, fps: 30, fade: 0 });
     expect(args[args.indexOf("-vf") + 1]).toBe("fps=30");
     expect(args).not.toContain("scale");
   });
 
   test("fps flows into the -vf chain", () => {
-    const args = buildGifStage1Args({ in: "a.mp4", out: "b.mp4", start: 0, dur: 5, crop: null, fps: 60 });
+    const args = buildGifStage1Args({ in: "a.mp4", out: "b.mp4", start: 0, dur: 5, crop: null, fps: 60, fade: 0 });
     expect(args[args.indexOf("-vf") + 1]).toBe("fps=60");
+  });
+
+  test("fade on: baked into the cut, so every tier derived from it carries it", () => {
+    const args = buildGifStage1Args({ in: "vod.mp4", out: "inter.mp4", start: 30, dur: 4, crop: null, fps: 30, fade: 0.5 });
+    expect(args[args.indexOf("-vf") + 1]).toBe("fps=30,fade=t=in:st=0:d=0.5,fade=t=out:st=3.5:d=0.5");
+    const af = args[args.indexOf("-af") + 1];
+    expect(af).toBe("afade=t=in:st=0:d=0.5,afade=t=out:st=3.5:d=0.5");
+    expect(args[args.indexOf("-af") + 2]).toBe("-c:a");
   });
 });
 
