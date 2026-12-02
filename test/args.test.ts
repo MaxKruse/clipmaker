@@ -104,7 +104,7 @@ describe("buildGifStage1Args", () => {
       "-ss", "30", "-i", "vod.mp4", "-t", "10",
       "-vf", "crop=1280:720:0:0,fps=30",
       "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p",
-      "-an", "inter.mp4",
+      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "inter.mp4",
     ]);
   });
 
@@ -184,32 +184,38 @@ describe("buildAvifArgs", () => {
 });
 
 describe("buildShareMp4Args", () => {
-  test("x264 crf rung, landscape axis w: audio-less, quality-based, faststart", () => {
+  test("x264 crf rung, landscape axis w: audio copied, quality-based, faststart", () => {
     expect(
-      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 30, edge: 750, axis: "w", encoder: "libx264", crf: 20 }),
+      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 30, edge: 750, axis: "w", encoder: "libx264", crf: 20, audio: true }),
     ).toEqual([
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
       "-i", "inter.mp4",
       "-vf", "scale=750:-2:flags=lanczos,fps=30,setpts=PTS-STARTPTS",
       "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-profile:v", "high",
-      "-an", "-movflags", "+faststart", "clip1.mp4",
+      "-c:a", "copy", "-movflags", "+faststart", "clip1.mp4",
     ]);
   });
 
+  test("audio off (Mute toggle or silent source) -> -an, no -c:a", () => {
+    const args = buildShareMp4Args({ in: "a.mp4", out: "b.mp4", fps: 30, edge: 750, axis: "w", encoder: "libx264", crf: 20, audio: false });
+    expect(args).toContain("-an");
+    expect(args).not.toContain("-c:a");
+  });
+
   test("portrait axis h scales the height: the longest edge is the target", () => {
-    const args = buildShareMp4Args({ in: "a.mp4", out: "b.mp4", fps: 25, edge: 512, axis: "h", encoder: "libx264", crf: 20 });
+    const args = buildShareMp4Args({ in: "a.mp4", out: "b.mp4", fps: 25, edge: 512, axis: "h", encoder: "libx264", crf: 20, audio: true });
     expect(args[args.indexOf("-vf") + 1]).toBe("scale=-2:512:flags=lanczos,fps=25,setpts=PTS-STARTPTS");
   });
 
   test("nvenc uses constqp (the same quality block as the combo share)", () => {
     expect(
-      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 25, edge: 750, axis: "w", encoder: "h264_nvenc", crf: 20 }),
+      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 25, edge: 750, axis: "w", encoder: "h264_nvenc", crf: 20, audio: true }),
     ).toEqual([
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
       "-i", "inter.mp4",
       "-vf", "scale=750:-2:flags=lanczos,fps=25,setpts=PTS-STARTPTS",
       "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "constqp", "-cq", "20", "-profile:v", "high",
-      "-an", "-movflags", "+faststart", "clip1.mp4",
+      "-c:a", "copy", "-movflags", "+faststart", "clip1.mp4",
     ]);
   });
 });

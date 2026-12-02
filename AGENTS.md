@@ -23,8 +23,9 @@ restore it with:
 
 A local web app that cuts clips from local videos and exports them as
 MP4 and/or GIF and/or animated AVIF (a full tier per format plus ONE
-size-capped, audio-less sharable mp4 tier for sharing - Twitter does
-not play AVIF, and GIFs come out too big), or combined: clips sharing
+size-capped sharable mp4 tier for sharing - the clip's audio included;
+Twitter does not play AVIF, and GIFs come out too big), or combined:
+clips sharing
 a note merged
 into ONE mp4 compilation file (0.5s fades per part) with a short
 middle-sections preview alongside. Next.js 15 App Router, React 19,
@@ -258,10 +259,12 @@ Full narrative and the exact argument recipes in
   AAC 192k + `asetpts,apad` with audio. Duration verified within
   1.5 frames, one retry, second miss = warning (file kept).
 - **GIF / AVIF**: one shared full-res intermediate mp4 (clip frame,
-  crop, `anim.fps`) feeds every animated tier. A **full** tier per
-  selected format (full resolution, uncapped, export dir root) plus
-  ONE **sharable** tier: an audio-less mp4 at `anim.maxEdge` (longest
-  edge, via `sharableCap`) and `anim.fps`, crf20, capped at `anim.maxMB`
+  crop, `anim.fps`, the clip's audio as aac 192k) feeds every animated
+  tier. A **full** tier per selected format (full resolution, uncapped,
+  export dir root) plus ONE **sharable** tier: an mp4 at `anim.maxEdge`
+  (longest edge, via `sharableCap`) and `anim.fps`, crf20, the clip's
+  audio copied from the intermediate (silent when Muted or the source
+  has no audio, like the main MP4), capped at `anim.maxMB`
   through the ping-pong rung ladder (first rung under the cap wins,
   emergency rung, fail if still over), in `sharable/` named like the
   clip's mp4.
@@ -434,7 +437,7 @@ The full per-component tour lives in **docs/ui-conventions.md**
 
 ## Verification
 
-- `bun test` - 307 unit tests over the pure libs (times, bitrate,
+- `bun test` - 308 unit tests over the pure libs (times, bitrate,
   avif, ladder, names, vodDate, crop, combine, args, clipsTxt, clips,
   types, jobs, stages, exportView, clipSession, layout, filmstrip,
   dialogStack, ingest, range, jobFiles, ffmpeg's once).
@@ -442,8 +445,9 @@ The full per-component tour lives in **docs/ui-conventions.md**
 - End-to-end: load a video by path, mark in/out, draw a crop, export;
   check the job output with ffprobe (duration within 1.5 frames of the
   requested range, expected fps, audio stream when expected, full-tier
-  gif/avif at source resolution uncapped, the sharable mp4 audio-less
-  with its longest edge at maxEdge (or the crop's longest edge when
+  gif/avif at source resolution uncapped, the sharable mp4 with an
+  audio stream unless Muted and its longest edge at maxEdge (or the
+  crop's longest edge when
   smaller) within the size cap, avif codec `av1`) and confirm
   `GET /api/videos/<id>/file` answers 206 for a Range request. A
   combined export writes `Compilations/<note>-combined.mp4` (one file,

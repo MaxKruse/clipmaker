@@ -207,9 +207,9 @@ async function runJob(job: Job) {
     // both are requested.
     const inter = path.join(tmp, "inter.mp4");
     await cutIntermediate(video, job, inter);
-    // The sharable tier is ONE audio-less mp4 per clip (Twitter does not
-    // play AVIF, and the GIFs come out too big) - encoded before the
-    // slow full tiers so a cap miss fails fast.
+    // The sharable tier is ONE mp4 per clip carrying the clip's audio
+    // (Twitter does not play AVIF, and the GIFs come out too big) -
+    // encoded before the slow full tiers so a cap miss fails fast.
     await encodeShareMp4(video, job, inter, tmp, outDir);
     if (wantsGif) await encodeGif(video, job, inter, tmp, outDir);
     if (wantsAvif) await encodeAvif(video, job, inter, tmp, outDir);
@@ -545,11 +545,12 @@ async function encodeGif(video: VideoInfo, job: Job, inter: string, tmp: string,
 const SHARE_MP4_CRF = 20;
 
 /**
- * Sharable tier: ONE audio-less mp4 per clip - Twitter does not play
- * AVIF, and the GIFs come out too big, so the copy meant for sharing is
- * the full-res intermediate at the anim maxEdge and fps, walked down the
- * same ping-pong ladder (edge x fps) as the GIF used to be until it fits
- * the anim maxMB cap. Written into sharable/.
+ * Sharable tier: ONE mp4 per clip with the clip's audio - Twitter does
+ * not play AVIF, and the GIFs come out too big, so the copy meant for
+ * sharing is the full-res intermediate at the anim maxEdge and fps,
+ * walked down the same ping-pong ladder (edge x fps) as the GIF used to
+ * be until it fits the anim maxMB cap. Written into sharable/. The Mute
+ * toggle and a silent source leave it audio-less, like the main MP4.
  */
 async function encodeShareMp4(video: VideoInfo, job: Job, inter: string, tmp: string, outDir: string) {
   const clip = job.clip;
@@ -562,7 +563,7 @@ async function encodeShareMp4(video: VideoInfo, job: Job, inter: string, tmp: st
   const { cap, axis } = animFrame(video, clip);
   const encoder = await pickEncoder();
 
-  const winner = await shareMp4Rung(job, inter, cap, maxMB, fps, encoder, dur, tmp, axis);
+  const winner = await shareMp4Rung(job, inter, cap, maxMB, fps, encoder, clip.audio && video.hasAudio, dur, tmp, axis);
   const shareDir = path.join(outDir, "sharable");
   fs.mkdirSync(shareDir, { recursive: true });
   const name = clipFileName(job.clipNo, clip.note, "mp4");
@@ -577,7 +578,7 @@ async function encodeShareMp4(video: VideoInfo, job: Job, inter: string, tmp: st
 /** Sharable mp4: the quality ladder top-down, first rung under the cap. */
 async function shareMp4Rung(
   job: Job, inter: string, maxEdge: number, maxMB: number, fps: number,
-  encoder: Mp4Encoder, dur: number, tmp: string, axis: LongAxis,
+  encoder: Mp4Encoder, audio: boolean, dur: number, tmp: string, axis: LongAxis,
 ): Promise<{ file: string; rung: Rung }> {
   const maxBytes = maxMB * 1024 * 1024;
   const ladder = buildLadder(maxEdge, fps);
@@ -589,7 +590,7 @@ async function shareMp4Rung(
     await runTracked(
       job,
       findBin("ffmpeg"),
-      buildShareMp4Args({ in: inter, out: f, fps: rung.fps, edge: rung.edge, axis, encoder, crf: SHARE_MP4_CRF }),
+      buildShareMp4Args({ in: inter, out: f, fps: rung.fps, edge: rung.edge, axis, encoder, crf: SHARE_MP4_CRF, audio }),
       dur,
     );
     if (fs.statSync(f).size <= maxBytes) return { file: f, rung };
@@ -602,7 +603,7 @@ async function shareMp4Rung(
   await runTracked(
     job,
     findBin("ffmpeg"),
-    buildShareMp4Args({ in: inter, out: f, fps: e.fps, edge: e.edge, axis, encoder, crf: SHARE_MP4_CRF }),
+    buildShareMp4Args({ in: inter, out: f, fps: e.fps, edge: e.edge, axis, encoder, crf: SHARE_MP4_CRF, audio }),
     dur,
   );
   if (fs.statSync(f).size > maxBytes) {

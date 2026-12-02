@@ -69,8 +69,10 @@ export function buildMp4Args(s: Mp4Args): string[] {
 
 /**
  * Animated stage 1: temp FULL-RES mp4 cut straight from the source,
- * re-timed to the anim fps. Both tiers are derived from it: the
- * full-quality output directly, the sharable one downscaled per rung.
+ * re-timed to the anim fps, with the clip's audio (the sharable mp4
+ * copies it; a silent source just has no audio stream). Both tiers are
+ * derived from it: the full-quality output directly, the sharable one
+ * downscaled per rung.
  */
 export function buildGifStage1Args(s: {
   in: string;
@@ -88,7 +90,7 @@ export function buildGifStage1Args(s: {
     "-ss", fmt(s.start), "-i", s.in, "-t", fmt(s.dur),
     "-vf", vf,
     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p",
-    "-an", s.out,
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", s.out,
   ];
 }
 
@@ -146,9 +148,11 @@ export function buildAvifArgs(s: {
 /**
  * Sharable-tier rung: the full-res intermediate (already cropped and at
  * the anim fps) scaled to the rung edge (the frame's longest edge per
- * `axis`) at the rung fps, audio-less, quality-based encode (the same
- * quality block as the combined preview tier, so a smaller rung is a
- * smaller file), muxed as mp4 with the moov atom up front.
+ * `axis`) at the rung fps, quality-based encode (the same quality block
+ * as the combined preview tier, so a smaller rung is a smaller file),
+ * muxed as mp4 with the moov atom up front. When `audio`, the clip's
+ * audio is copied straight from the intermediate (already aac 192k/48k);
+ * otherwise the output is silent.
  */
 export function buildShareMp4Args(s: {
   in: string;
@@ -158,6 +162,7 @@ export function buildShareMp4Args(s: {
   axis: "w" | "h";
   encoder: Mp4Encoder;
   crf: number;
+  audio: boolean;
 }): string[] {
   const scale =
     s.axis === "h" ? `scale=-2:${s.edge}:flags=lanczos` : `scale=${s.edge}:-2:flags=lanczos`;
@@ -176,7 +181,9 @@ export function buildShareMp4Args(s: {
   } else {
     a.push("-c:v", "libx264", "-preset", "slow", "-crf", String(s.crf), "-profile:v", "high");
   }
-  a.push("-an", "-movflags", "+faststart", s.out);
+  if (s.audio) a.push("-c:a", "copy");
+  else a.push("-an");
+  a.push("-movflags", "+faststart", s.out);
   return a;
 }
 

@@ -43,17 +43,20 @@ the in-point, not the first frame after it.
 ## Animated tiers (never gif/avif-from-VOD)
 
 One shared full-res intermediate mp4 is cut first at the clip's frame
-(same floored start as the MP4, crop applied, at `anim.fps`) and feeds
-every animated tier. Each clip with gif and/or avif selected produces:
+(same floored start as the MP4, crop applied, at `anim.fps`, with the
+clip's audio as aac 192k/48k - a silent source just has no audio
+stream) and feeds every animated tier. Each clip with gif and/or avif
+selected produces:
 
 - **full** tier per selected format: full resolution (crop size if
   cropped, else source size) at `anim.fps`, uncapped, at the export dir
   root;
-- **sharable** tier: ONE audio-less mp4 per clip (Twitter does not play
-  AVIF, and the GIFs come out too big) - the intermediate's longest edge
-  scaled to `anim.maxEdge` (`sharableCap` picks the axis, so a portrait
-  crop scales the height), at `anim.fps`, capped at `anim.maxMB`, in
-  `sharable/`. It is named like the clip's mp4 (`clipN[-note].mp4`), so
+- **sharable** tier: ONE mp4 per clip carrying the clip's audio
+  (Twitter does not play AVIF, and the GIFs come out too big) - the
+  intermediate's longest edge scaled to `anim.maxEdge` (`sharableCap`
+  picks the axis, so a portrait crop scales the height), at `anim.fps`,
+  capped at `anim.maxMB`, in `sharable/`. It is named like the clip's
+  mp4 (`clipN[-note].mp4`), so
   the tier chip in the export modal is what tells the two apart.
 
 ### GIF (full tier)
@@ -75,7 +78,9 @@ anim.fps and then at 5/6 x anim.fps, deduped) is walked top-down: each
 rung is the intermediate scaled to the rung's edge at the rung's fps,
 encoded quality-based at crf20 (x264 slow, or nvenc **constqp** cq20 -
 this nvenc build has no `crf` rc value) so a smaller rung is a smaller
-file, audio-less, `+faststart`. The first rung whose file is <= maxMB
+file, the clip's audio copied from the intermediate (`-c:a copy`;
+`-an` when Muted or the source has no audio), `+faststart`. The first
+rung whose file is <= maxMB
 wins; an emergency 0.1875-edge rung at the stepped fps is tried last; if
 it still exceeds the cap the job fails. Duration verify uses the winning
 rung's fps (sharable check = warn, not retry).

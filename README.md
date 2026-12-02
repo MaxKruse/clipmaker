@@ -6,9 +6,9 @@ and rotate the frame (to level a tilted shot), mute the audio, pick a
 quality and frame rate, and export each
 clip as an MP4 and/or a GIF and/or an animated AVIF. Every GIF/AVIF export
 comes with a full-quality, full-resolution original, and every clip that
-includes one of them additionally gets ONE size-capped, audio-less
-"sharable" MP4 that fits the cap you set - the copy meant for sharing
-(Twitter does not play AVIF, and GIFs come out too big).
+includes one of them additionally gets ONE size-capped "sharable" MP4
+(with the clip's audio) that fits the cap you set - the copy meant for
+sharing (Twitter does not play AVIF, and GIFs come out too big).
 
 Everything runs on your machine: the video files never leave it, and
 exports are encoded with your local `ffmpeg` (NVENC GPU encoding is
@@ -254,11 +254,12 @@ original must stay in place, use "Add by path" instead.
   reach paths on other hosts).
 - GIFs are built in three stages (cut, palette, encode); the full-res
   copy has no cap and can be large (a 10s 1080p GIF is easily 100 MB+).
-- The sharable copy is an audio-less MP4 (the one meant for sharing):
-  the full-res cut scaled to the max edge, at the GIF/AVIF frame rate,
-  quality-based. It shrinks automatically through ever smaller sizes
-  and slightly lower frame rates (alternating) until it fits the size
-  cap, and the job fails with an error if even the smallest rung
+- The sharable copy is an MP4 with the clip's audio (the one meant for
+  sharing): the full-res cut scaled to the max edge, at the GIF/AVIF
+  frame rate, quality-based. The Mute toggle (or a source without
+  audio) leaves it silent. It shrinks automatically through ever smaller
+  sizes and slightly lower frame rates (alternating) until it fits the
+  size cap, and the job fails with an error if even the smallest rung
   exceeds it.
 - Animated AVIF needs an ffmpeg with an AV1 encoder (`libsvtav1` is
   preferred, `libaom-av1` is the fallback); without one the AVIF jobs

@@ -242,7 +242,7 @@ not be lost are restated (short) in AGENTS.md.
   the stage text, a per-job bar, and the finished outputs as download
   buttons (file name + size; when a job carries two outputs of the same
   kind, a `full` / `sharable` tier chip tells them apart - the
-  sharable one is the clip's audio-less mp4); a `cancel` button
+  sharable one is the clip's sharable mp4); a `cancel` button
   (queued/running rows only)
   calls `DELETE /api/jobs/[id]` and the row then settles as
   `error: "cancelled by user"`. Footer: `clear finished` (shown only

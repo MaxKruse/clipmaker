@@ -120,7 +120,7 @@ export interface JobOutput {
   size: number;
   /**
    * "full" = full-quality/full-res original, "sharable" = a clip's
-   * size-capped audio-less mp4, "preview" = a compilation's
+   * size-capped mp4, "preview" = a compilation's
    * middle-sections file.
    */
   tier?: "full" | "sharable" | "preview";

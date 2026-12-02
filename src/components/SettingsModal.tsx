@@ -169,7 +169,7 @@ export function SettingsModal({ defaults, onChange, onClose }: Props) {
 
         <Section
           title="GIF / AVIF"
-          desc="Each clip exports a full-res original per format, plus one audio-less sharable mp4 in sharable/ for sharing (Twitter does not play AVIF, and GIFs come out too big). AV1 encodes are slow - a clip that includes AVIF warns in yellow above 45s and red above 60s."
+          desc="Each clip exports a full-res original per format, plus one sharable mp4 (with the clip's audio) in sharable/ for sharing (Twitter does not play AVIF, and GIFs come out too big). AV1 encodes are slow - a clip that includes AVIF warns in yellow above 45s and red above 60s."
         >
           <div className="grid grid-cols-3 gap-2">
             <div className="flex flex-col gap-1.5">
