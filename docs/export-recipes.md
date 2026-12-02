@@ -35,6 +35,12 @@ the in-point, not the first frame after it.
   (`targetVideoKbit(sourceKbit, srcFps, outFps)`), manual kbit allowed.
 - Audio: AAC 192k with `asetpts,apad` when the source has audio and the
   clip keeps audio.
+- Fade: when `clip.fade` is on, both edges get a 0.5s ease-in/out -
+  `fade=t=in:st=0:d=0.5,fade=t=out:st=<dur-0.5>:d=0.5` on the video
+  (before `setpts`) and the matching `afade` pair appended to the audio
+  chain. The edge length is pre-clamped to `min(0.5, dur/2)` by
+  `comboFade`, so the in and out fades never overlap past the midpoint
+  of a short clip.
 - After encoding, container+video durations are verified within
   `DURATION_TOLERANCE_FRAMES` (1.5 frames of the OUTPUT fps - the one
   constant shared with the sharable check in `runner.ts`); one retry; a
@@ -45,8 +51,9 @@ the in-point, not the first frame after it.
 One shared full-res intermediate mp4 is cut first at the clip's frame
 (same floored start as the MP4, crop applied, at `anim.fps`, with the
 clip's audio as aac 192k/48k - a silent source just has no audio
-stream) and feeds every animated tier. Each clip with gif and/or avif
-selected produces:
+stream - and the clip's fade baked into the cut when it is on, so every
+animated tier carries it) and feeds every animated tier. Each clip with
+gif and/or avif selected produces:
 
 - **full** tier per selected format: full resolution (crop size if
   cropped, else source size) at `anim.fps`, uncapped, at the export dir

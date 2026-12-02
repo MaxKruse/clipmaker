@@ -94,7 +94,10 @@ port).
    to jump anywhere; the active in/out range shows as a band.
 4. **Tune the export** - per clip: note, formats (mp4, gif, avif - any
    combination; new and imported clips default to MP4 + AVIF, GIF is the
-   opt-in fallback), audio on/off, frame rate (MP4: 25/30/60, default
+   opt-in fallback), audio on/off, an optional 0.5s fade in/out (off by
+   default; the mp4's audio fades with the video, and on clips shorter
+   than 1s each fade is clamped to half the clip), frame rate (MP4:
+   25/30/60, default
    60; GIF/AVIF: 15/20/25/30/60, default 30), MP4 quality (matched to the
    source by default, or a manual bitrate), and for GIFs/AVIFs a size cap
    (10/25/48 MB) plus a maximum edge length (256-1440 px, default 1000)

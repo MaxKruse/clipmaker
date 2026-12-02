@@ -250,10 +250,13 @@ not be lost are restated (short) in AGENTS.md.
   dismisses the view when nothing but success remains).
 - **OptionsPanel sections**: clip options are grouped into titled
   sections (Note, In/Out, Formats, MP4 video, GIF / AVIF, Crop) with
-  progressive disclosure - the MP4 section (frame rate, audio,
-  quality) renders only when the clip's formats include mp4, and the
-  GIF / AVIF section (frame rate, sharable size cap, sharable max edge)
-  only when gif/avif is selected.
+  progressive disclosure - the Formats section holds the format pills
+  plus a "Fade in/out (0.5s)" checkbox (applies to every tier of the
+  clip, video + the mp4's audio; ClipQueue rows and the export plan
+  cards show a `fade` chip when it is on); the MP4 section (frame rate,
+  audio, quality) renders only when the clip's formats include mp4, and
+  the GIF / AVIF section (frame rate, sharable size cap, sharable max
+  edge) only when gif/avif is selected.
 - **Settings modal (new-clip defaults)**: the top bar's `Settings`
   button (`ml-auto`) opens `SettingsModal` - the Dialog-chrome modal
   for the persisted `ClipDefaults` (`.data/defaults.json`): an intro

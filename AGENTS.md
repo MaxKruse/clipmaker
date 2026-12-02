@@ -186,9 +186,11 @@ Key invariants:
   plain `<random>` otherwise. The date comes back out of the id via
   `dateFromVideoId`; videos registered before that stay on their legacy
   random id and flat layout.
-- `ClipSpec { id, note, start, end, crop, formats, audio, fps, quality,
-  anim }` - one clip. `crop` is `CropBox | null` = `{x,y,w,h,angle}`.
-  `formats` is a non-empty subset of `"mp4" | "gif" | "avif"`. `fps`
+- `ClipSpec { id, note, start, end, crop, formats, audio, fade, fps,
+  quality, anim }` - one clip. `crop` is `CropBox | null` =
+  `{x,y,w,h,angle}`. `formats` is a non-empty subset of
+  `"mp4" | "gif" | "avif"`. `fade` (default false) = a 0.5s ease-in/out
+  fade on both edges of every tier (video, plus the mp4's audio). `fps`
   (default 60; 25/30/60) is the MP4 frame rate; `quality { mode:
   "source" | "manual", kbit }` applies to MP4; `anim { fps, maxMB,
   maxEdge }` applies to GIF/AVIF and the sharable mp4 (the shared
@@ -256,12 +258,16 @@ Full narrative and the exact argument recipes in
 
 - **MP4**: frame-floored cut, always re-encoded; nvenc (fullres VBR)
   when available else libx264 slow; source-matched or manual kbit;
-  AAC 192k + `asetpts,apad` with audio. Duration verified within
+  AAC 192k + `asetpts,apad` with audio. With `clip.fade`, both edges get
+  a 0.5s ease-in/out fade (video + audio; each edge pre-clamped to half
+  the clip by `comboFade`, so the fades never overlap). Duration
+  verified within
   1.5 frames, one retry, second miss = warning (file kept).
 - **GIF / AVIF**: one shared full-res intermediate mp4 (clip frame,
   crop, `anim.fps`, the clip's audio as aac 192k) feeds every animated
-  tier. A **full** tier per selected format (full resolution, uncapped,
-  export dir root) plus ONE **sharable** tier: an mp4 at `anim.maxEdge`
+  tier; the clip's fade is baked into this cut, so every tier derived
+  from it (gif, avif, sharable mp4) carries it. A **full** tier per
+  selected format (full resolution, uncapped, export dir root) plus ONE **sharable** tier: an mp4 at `anim.maxEdge`
   (longest edge, via `sharableCap`) and `anim.fps`, crf20, the clip's
   audio copied from the intermediate (silent when Muted or the source
   has no audio, like the main MP4), capped at `anim.maxMB`
@@ -437,7 +443,7 @@ The full per-component tour lives in **docs/ui-conventions.md**
 
 ## Verification
 
-- `bun test` - 308 unit tests over the pure libs (times, bitrate,
+- `bun test` - 313 unit tests over the pure libs (times, bitrate,
   avif, ladder, names, vodDate, crop, combine, args, clipsTxt, clips,
   types, jobs, stages, exportView, clipSession, layout, filmstrip,
   dialogStack, ingest, range, jobFiles, ffmpeg's once).
@@ -448,7 +454,9 @@ The full per-component tour lives in **docs/ui-conventions.md**
   gif/avif at source resolution uncapped, the sharable mp4 with an
   audio stream unless Muted and its longest edge at maxEdge (or the
   crop's longest edge when
-  smaller) within the size cap, avif codec `av1`) and confirm
+  smaller) within the size cap, avif codec `av1`, and - for a faded
+  clip - the first and last frames faded to black on every tier) and
+  confirm
   `GET /api/videos/<id>/file` answers 206 for a Range request. A
   combined export writes `Compilations/<note>-combined.mp4` (one file,
   all parts, 0.5s fades) plus `Compilations/Preview/<note>-Preview.mp4`
