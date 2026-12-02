@@ -13,19 +13,19 @@ export function sanitizeNote(note: string): string {
 }
 
 /**
- * Output filename per the clipmaker convention:
- * mp4: clip<N>[-<note>].mp4, gif: clip<N>[-<note>]-<longest-edge-px>.gif
- * (avif keeps the max edge, so it never carries an edge suffix).
+ * Output filename per the clipmaker convention: clip<N>[-<note>].<ext>
+ * for all three formats - the sharable mp4 sits under sharable/ with
+ * the SAME name as the clip's full-tier mp4 (the tier, not the name,
+ * tells them apart).
  */
 export function clipFileName(
   n: number,
   note: string | undefined,
   ext: "mp4" | "gif" | "avif",
-  edgePx?: number,
 ): string {
   const t = sanitizeNote(note ?? "");
   const base = t ? `clip${n}-${t}` : `clip${n}`;
-  return ext === "gif" && edgePx ? `${base}-${edgePx}.gif` : `${base}.${ext}`;
+  return `${base}.${ext}`;
 }
 
 /** 32-bit FNV-1a of s as 8 hex digits - deterministic, no imports. */

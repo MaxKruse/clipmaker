@@ -14,13 +14,10 @@ export type JobStage =
   | { id: "anim-cut" }
   | { id: "gif-palette" }
   | { id: "gif-full"; edge: number; fps: number }
-  | { id: "gif-rung"; edge: number; fps: number; index: number; total: number }
-  | { id: "gif-emergency"; edge: number; fps: number }
-  | { id: "gif-verify" }
   | { id: "avif-full"; encoder: string; crf: number }
-  | { id: "avif-rung"; crf: number; edge: number; fps: number; index: number; total: number }
-  | { id: "avif-emergency"; crf: number; edge: number; fps: number }
-  | { id: "avif-verify" };
+  | { id: "share-rung"; edge: number; fps: number; index: number; total: number }
+  | { id: "share-emergency"; edge: number; fps: number }
+  | { id: "share-verify" };
 
 export function stageText(s: JobStage): string {
   switch (s.id) {
@@ -42,19 +39,13 @@ export function stageText(s: JobStage): string {
       return "gif: palette";
     case "gif-full":
       return `gif: full ${s.edge}p${s.fps}`;
-    case "gif-rung":
-      return `gif: sharable ${s.edge}p${s.fps} (${s.index}/${s.total})`;
-    case "gif-emergency":
-      return `gif: sharable ${s.edge}p${s.fps} (emergency)`;
-    case "gif-verify":
-      return "gif: verify";
     case "avif-full":
       return `avif: full ${s.encoder} crf${s.crf}`;
-    case "avif-rung":
-      return `avif: sharable crf${s.crf} ${s.edge}p${s.fps} (${s.index}/${s.total})`;
-    case "avif-emergency":
-      return `avif: sharable crf${s.crf} ${s.edge}p${s.fps} (emergency)`;
-    case "avif-verify":
-      return "avif: verify";
+    case "share-rung":
+      return `share: ${s.edge}p${s.fps} (${s.index}/${s.total})`;
+    case "share-emergency":
+      return `share: ${s.edge}p${s.fps} (emergency)`;
+    case "share-verify":
+      return "share: verify";
   }
 }

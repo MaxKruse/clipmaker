@@ -10,7 +10,7 @@ import {
   buildGifStage1Args,
   buildGifStage3Args,
   buildMp4Args,
-  type AvifEncoder,
+  buildShareMp4Args,
   type Mp4Encoder,
 } from "./args";
 import { resolveOutKbit } from "./bitrate";
@@ -35,13 +35,10 @@ import {
   type FfmpegHandle,
 } from "./ffmpeg";
 import {
-  avifEmergencyRung,
-  buildAvifLadder,
   buildLadder,
   emergencyRung,
   evenFloor,
   sharableCap,
-  type AvifRung,
   type LongAxis,
   type Rung,
 } from "./ladder";
@@ -205,10 +202,15 @@ async function runJob(job: Job) {
   const wantsGif = job.clip.formats.includes("gif");
   const wantsAvif = job.clip.formats.includes("avif");
   if (wantsGif || wantsAvif) {
-    // One <maxEdge>p30 temp cut feeds both pipelines (never gif/avif
-    // straight from the VOD); cut once when both are requested.
+    // One full-res temp cut at the anim fps feeds the sharable and the
+    // full tiers (never gif/avif straight from the VOD); cut once when
+    // both are requested.
     const inter = path.join(tmp, "inter.mp4");
     await cutIntermediate(video, job, inter);
+    // The sharable tier is ONE audio-less mp4 per clip (Twitter does not
+    // play AVIF, and the GIFs come out too big) - encoded before the
+    // slow full tiers so a cap miss fails fast.
+    await encodeShareMp4(video, job, inter, tmp, outDir);
     if (wantsGif) await encodeGif(video, job, inter, tmp, outDir);
     if (wantsAvif) await encodeAvif(video, job, inter, tmp, outDir);
   }
@@ -349,7 +351,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
     const previewName = previewFileName(first.note);
     const sharePath = path.join(shareDir, previewName);
     fs.renameSync(share.file, sharePath);
-    await checkSharableDuration(sharePath, secDur, COMBO_SHARE_FPS, job, "mp4");
+    await checkSharableDuration(sharePath, secDur, COMBO_SHARE_FPS, job);
     job.outputs.push({
       kind: "mp4",
       name: `Compilations/Preview/${previewName}`,
@@ -453,18 +455,17 @@ async function encodeMp4(video: VideoInfo, job: Job, outDir: string) {
   store.updateJob(job);
 }
 
-/** Warn (not fail) when a sharable output's duration misses the
+/** Warn (not fail) when a sharable mp4's duration misses the
  * request by more than 1.5 frames at the rung's fps. */
 async function checkSharableDuration(
   file: string,
   dur: number,
   fps: number,
   job: Job,
-  kind: "mp4" | "gif" | "avif",
 ): Promise<void> {
   const { container } = await streamDurations(file);
   if (Math.abs(container - dur) > DURATION_TOLERANCE_FRAMES / fps) {
-    job.warning = `${kind} sharable duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`;
+    job.warning = `sharable duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`;
   }
 }
 
@@ -491,10 +492,10 @@ async function checkDurationOrRetry(
 
 /**
  * The intermediate's dimensions and its sharable-tier scale cap/axis,
- * shared by the gif and avif tiers. `cap` is the ladder's longest-edge
- * limit (min of maxEdge and the full tier's edge); `axis` is the axis
- * the ladder scales along (the longer axis, so a portrait crop keeps its
- * height under maxEdge).
+ * shared by the sharable mp4 and the gif/avif full tiers. `cap` is the
+ * ladder's longest-edge limit (min of maxEdge and the full tier's
+ * edge); `axis` is the axis the ladder scales along (the longer axis, so
+ * a portrait crop keeps its height under maxEdge).
  */
 function animFrame(
   video: VideoInfo,
@@ -508,19 +509,15 @@ function animFrame(
 
 /**
  * GIF pipeline on the shared full-res temp cut: one palette (from the
- * cut, never the VOD), then two outputs:
- *  - full tier: full-resolution at the anim fps, no size cap - the
- *    original;
- *  - sharable tier: the quality ladder top-down (edges and fps scaled
- *    to the anim fps), first rung under the cap wins, written into
- *    sharable/.
+ * cut, never the VOD), then the full tier: full-resolution at the anim
+ * fps, no size cap - the original.
  */
 async function encodeGif(video: VideoInfo, job: Job, inter: string, tmp: string, outDir: string) {
   const clip = job.clip;
   const start = frameAt(clip.start, video.fps);
   const dur = clip.end - start;
-  const { fps, maxMB } = clip.anim;
-  const { w, cap, axis } = animFrame(video, clip);
+  const { fps } = clip.anim;
+  const { w } = animFrame(video, clip);
   const pal = path.join(tmp, "pal.png");
 
   throwIfCancelled(job);
@@ -538,74 +535,99 @@ async function encodeGif(video: VideoInfo, job: Job, inter: string, tmp: string,
     dur,
   );
 
-  // The ladder never upscales: capped at the full tier's LONGEST edge,
-  // and scaled on that axis, so a portrait crop's height stays under
-  // maxEdge too; a crop (or source) smaller than maxEdge keeps what it has.
-  const winner = await gifSharableRung(job, inter, pal, cap, maxMB, fps, tmp, dur, axis);
-  const shareDir = path.join(outDir, "sharable");
-  fs.mkdirSync(shareDir, { recursive: true });
   const fullName = clipFileName(job.clipNo, clip.note, "gif");
-  const shareName = `sharable/${clipFileName(job.clipNo, clip.note, "gif", winner.rung.edge)}`;
   fs.renameSync(full, path.join(outDir, fullName));
-  fs.renameSync(winner.file, path.join(shareDir, path.basename(shareName)));
-
-  job.stage = { id: "gif-verify" };
-  await checkSharableDuration(path.join(shareDir, path.basename(shareName)), dur, winner.rung.fps, job, "gif");
-  job.outputs.push(
-    { kind: "gif", name: fullName, size: fs.statSync(path.join(outDir, fullName)).size, tier: "full" },
-    { kind: "gif", name: shareName, size: fs.statSync(path.join(shareDir, path.basename(shareName))).size, tier: "sharable" },
-  );
+  job.outputs.push({ kind: "gif", name: fullName, size: fs.statSync(path.join(outDir, fullName)).size, tier: "full" });
   store.updateJob(job);
 }
 
-/** Sharable-tier GIF: the quality ladder top-down, first rung under the cap. */
-async function gifSharableRung(
-  job: Job, inter: string, pal: string, maxEdge: number, maxMB: number, fps: number, tmp: string, dur: number, axis: LongAxis,
+/** CRF of the sharable mp4 (quality-based, so a smaller rung is a smaller file). */
+const SHARE_MP4_CRF = 20;
+
+/**
+ * Sharable tier: ONE audio-less mp4 per clip - Twitter does not play
+ * AVIF, and the GIFs come out too big, so the copy meant for sharing is
+ * the full-res intermediate at the anim maxEdge and fps, walked down the
+ * same ping-pong ladder (edge x fps) as the GIF used to be until it fits
+ * the anim maxMB cap. Written into sharable/.
+ */
+async function encodeShareMp4(video: VideoInfo, job: Job, inter: string, tmp: string, outDir: string) {
+  const clip = job.clip;
+  const start = frameAt(clip.start, video.fps);
+  const dur = clip.end - start;
+  const { fps, maxMB } = clip.anim;
+  // The ladder never upscales: capped at the frame's LONGEST edge, and
+  // scaled on that axis, so a portrait crop's height stays under
+  // maxEdge too; a crop (or source) smaller than maxEdge keeps what it has.
+  const { cap, axis } = animFrame(video, clip);
+  const encoder = await pickEncoder();
+
+  const winner = await shareMp4Rung(job, inter, cap, maxMB, fps, encoder, dur, tmp, axis);
+  const shareDir = path.join(outDir, "sharable");
+  fs.mkdirSync(shareDir, { recursive: true });
+  const name = clipFileName(job.clipNo, clip.note, "mp4");
+  fs.renameSync(winner.file, path.join(shareDir, name));
+
+  job.stage = { id: "share-verify" };
+  await checkSharableDuration(path.join(shareDir, name), dur, winner.rung.fps, job);
+  job.outputs.push({ kind: "mp4", name: `sharable/${name}`, size: fs.statSync(path.join(shareDir, name)).size, tier: "sharable" });
+  store.updateJob(job);
+}
+
+/** Sharable mp4: the quality ladder top-down, first rung under the cap. */
+async function shareMp4Rung(
+  job: Job, inter: string, maxEdge: number, maxMB: number, fps: number,
+  encoder: Mp4Encoder, dur: number, tmp: string, axis: LongAxis,
 ): Promise<{ file: string; rung: Rung }> {
-  const ladder = buildLadder(maxEdge, fps);
   const maxBytes = maxMB * 1024 * 1024;
+  const ladder = buildLadder(maxEdge, fps);
   for (let i = 0; i < ladder.length; i++) {
     throwIfCancelled(job);
     const rung = ladder[i];
-    const f = path.join(tmp, `gif-${rung.edge}-${rung.fps}.gif`);
-    job.stage = { id: "gif-rung", edge: rung.edge, fps: rung.fps, index: i + 1, total: ladder.length };
-    await runTracked(job, findBin("ffmpeg"), buildGifStage3Args({ in: inter, pal, out: f, fps: rung.fps, edge: rung.edge, axis }), dur);
+    const f = path.join(tmp, `share-${rung.edge}-${rung.fps}.mp4`);
+    job.stage = { id: "share-rung", edge: rung.edge, fps: rung.fps, index: i + 1, total: ladder.length };
+    await runTracked(
+      job,
+      findBin("ffmpeg"),
+      buildShareMp4Args({ in: inter, out: f, fps: rung.fps, edge: rung.edge, axis, encoder, crf: SHARE_MP4_CRF }),
+      dur,
+    );
     if (fs.statSync(f).size <= maxBytes) return { file: f, rung };
     fs.rmSync(f, { force: true });
   }
   const e = emergencyRung(maxEdge, fps);
-  const f = path.join(tmp, "gif-emergency.gif");
-  job.stage = { id: "gif-emergency", edge: e.edge, fps: e.fps };
+  const f = path.join(tmp, "share-emergency.mp4");
+  job.stage = { id: "share-emergency", edge: e.edge, fps: e.fps };
   throwIfCancelled(job);
-  await runTracked(job, findBin("ffmpeg"), buildGifStage3Args({ in: inter, pal, out: f, fps: e.fps, edge: e.edge, axis }), dur);
+  await runTracked(
+    job,
+    findBin("ffmpeg"),
+    buildShareMp4Args({ in: inter, out: f, fps: e.fps, edge: e.edge, axis, encoder, crf: SHARE_MP4_CRF }),
+    dur,
+  );
   if (fs.statSync(f).size > maxBytes) {
     fs.rmSync(f, { force: true });
-    throw new Error(`gif exceeds the ${maxMB}MB cap even at ${e.edge}px/${e.fps}fps - shorten the clip or raise the cap`);
+    throw new Error(`share mp4 exceeds the ${maxMB}MB cap even at ${e.edge}px/${e.fps}fps - shorten the clip or raise the cap`);
   }
   return { file: f, rung: e };
 }
 
 /**
- * AVIF pipeline on the shared full-res temp cut: two outputs:
- *  - full tier: full resolution at crf30, no size cap;
- *  - sharable tier: the 3-axis ladder (fps, edge, crf) top-down, first
- *    rung under the cap wins, written into sharable/.
- * Slower than the GIF path but far better quality per byte.
+ * AVIF pipeline on the shared full-res temp cut: the full tier: full
+ * resolution at crf30, no size cap. Slower than the GIF path but far
+ * better quality per byte.
  */
 async function encodeAvif(video: VideoInfo, job: Job, inter: string, tmp: string, outDir: string) {
   const clip = job.clip;
   const start = frameAt(clip.start, video.fps);
   const dur = clip.end - start;
-  const { fps, maxMB } = clip.anim;
-  const { cap, axis } = animFrame(video, clip);
   const encoder = await avifEncoder();
   if (!encoder) {
     throw new Error("this ffmpeg build has no AV1 encoder (needs libsvtav1 or libaom-av1) - re-export as mp4/gif");
   }
   throwIfCancelled(job);
 
-  // Full tier: full resolution at crf30, no size cap (the sharable
-  // ladder's CRF range 25-36 is separate).
+  // Full tier: full resolution at crf30, no size cap.
   const fullCrf = 30;
   const full = path.join(tmp, "avif-full.avif");
   job.stage = { id: "avif-full", encoder, crf: fullCrf };
@@ -616,59 +638,8 @@ async function encodeAvif(video: VideoInfo, job: Job, inter: string, tmp: string
     dur,
   );
 
-  // The ladder never upscales: capped at the full tier's LONGEST edge,
-  // and scaled on that axis, so a portrait crop's height stays under
-  // maxEdge too; a crop (or source) smaller than maxEdge keeps what it has.
-  const winner = await avifSharableRung(job, inter, cap, maxMB, fps, encoder, dur, tmp, axis);
-  const shareDir = path.join(outDir, "sharable");
-  fs.mkdirSync(shareDir, { recursive: true });
   const fullName = clipFileName(job.clipNo, clip.note, "avif");
   fs.renameSync(full, path.join(outDir, fullName));
-  fs.renameSync(winner.file, path.join(shareDir, fullName));
-
-  job.stage = { id: "avif-verify" };
-  await checkSharableDuration(path.join(shareDir, fullName), dur, winner.rung.fps, job, "avif");
-  job.outputs.push(
-    { kind: "avif", name: fullName, size: fs.statSync(path.join(outDir, fullName)).size, tier: "full" },
-    { kind: "avif", name: `sharable/${fullName}`, size: fs.statSync(path.join(shareDir, fullName)).size, tier: "sharable" },
-  );
+  job.outputs.push({ kind: "avif", name: fullName, size: fs.statSync(path.join(outDir, fullName)).size, tier: "full" });
   store.updateJob(job);
-}
-
-/** Sharable-tier AVIF: the 3-axis ladder (fps, edge, crf) top-down, first rung under the cap. */
-async function avifSharableRung(
-  job: Job, inter: string, maxEdge: number, maxMB: number, fps: number,
-  encoder: AvifEncoder, dur: number, tmp: string, axis: LongAxis,
-): Promise<{ file: string; rung: AvifRung }> {
-  const maxBytes = maxMB * 1024 * 1024;
-  const ladder = buildAvifLadder(maxEdge, fps);
-  for (let i = 0; i < ladder.length; i++) {
-    throwIfCancelled(job);
-    const rung = ladder[i];
-    const f = path.join(tmp, `avif-${rung.crf}-${rung.edge}-${rung.fps}.avif`);
-    job.stage = { id: "avif-rung", crf: rung.crf, edge: rung.edge, fps: rung.fps, index: i + 1, total: ladder.length };
-    await runTracked(
-      job,
-      findBin("ffmpeg"),
-      buildAvifArgs({ in: inter, out: f, crf: rung.crf, encoder, scaleTo: rung.edge, fps: rung.fps, axis }),
-      dur,
-    );
-    if (fs.statSync(f).size <= maxBytes) return { file: f, rung };
-    fs.rmSync(f, { force: true });
-  }
-  const e = avifEmergencyRung(maxEdge, fps);
-  const f = path.join(tmp, "avif-emergency.avif");
-  job.stage = { id: "avif-emergency", crf: e.crf, edge: e.edge, fps: e.fps };
-  throwIfCancelled(job);
-  await runTracked(
-    job,
-    findBin("ffmpeg"),
-    buildAvifArgs({ in: inter, out: f, crf: e.crf, encoder, scaleTo: e.edge, fps: e.fps, axis }),
-    dur,
-  );
-  if (fs.statSync(f).size > maxBytes) {
-    fs.rmSync(f, { force: true });
-    throw new Error(`avif exceeds the ${maxMB}MB cap even at crf${e.crf} ${e.edge}p${e.fps} - shorten the clip or raise the cap`);
-  }
-  return { file: f, rung: e };
 }

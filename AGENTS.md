@@ -22,8 +22,10 @@ restore it with:
 ## What it is
 
 A local web app that cuts clips from local videos and exports them as
-MP4 and/or GIF and/or animated AVIF (GIF/AVIF in a full tier plus a
-size-capped sharable tier), or combined: clips sharing a note merged
+MP4 and/or GIF and/or animated AVIF (a full tier per format plus ONE
+size-capped, audio-less sharable mp4 tier for sharing - Twitter does
+not play AVIF, and GIFs come out too big), or combined: clips sharing
+a note merged
 into ONE mp4 compilation file (0.5s fades per part) with a short
 middle-sections preview alongside. Next.js 15 App Router, React 19,
 TypeScript, Tailwind v4 (hand-rolled UI components, no component
@@ -48,11 +50,12 @@ The code is layered so that everything testable is pure:
 ```
 src/lib/times.ts    time parsing/formatting + frameAt + formatClipTime + clip focus window
 src/lib/bitrate.ts  source-kbit detection + fps-scaled target kbit + resolveOutKbit
-src/lib/ladder.ts   GIF ping-pong shrink ladder (edge x fps rungs, deduped) +
-                    AVIF 3-axis ladder + sharableCap (maxEdge vs the full tier's
-                    longest edge, and the scale axis)
-src/lib/names.ts    safe output file names: clipN[-note].mp4|avif,
-                    clipN[-note]-<edge>.gif, the compilation names
+src/lib/ladder.ts   ping-pong quality rung ladder (edge x fps, deduped) +
+                    emergency rung + sharableCap (maxEdge vs the full tier's
+                    longest edge, and the scale axis) - the sharable mp4's
+                    size ladder
+src/lib/names.ts    safe output file names: clipN[-note].mp4|gif|avif,
+                    the compilation names
                     (combinedBase - the note sanitized like clip names plus a
                     collision-safe -x<hash> of the raw note whenever sanitizing
                     changed it; combinedFileName <note>-combined.mp4,
@@ -187,8 +190,8 @@ Key invariants:
   `formats` is a non-empty subset of `"mp4" | "gif" | "avif"`. `fps`
   (default 60; 25/30/60) is the MP4 frame rate; `quality { mode:
   "source" | "manual", kbit }` applies to MP4; `anim { fps, maxMB,
-  maxEdge }` applies to GIF/AVIF (the shared intermediate's frame rate
-  and the full tier's; maxMB/maxEdge cap the sharable tier, never
+  maxEdge }` applies to GIF/AVIF and the sharable mp4 (the shared
+  intermediate's frame rate; maxMB/maxEdge cap the sharable tier, never
   upscaling). New and imported clips are created by
   `defaultClip(note, defaults)` from the user's persisted `ClipDefaults`.
 - `ClipDefaults { formats, audio, fps, quality, anim }` - the export
@@ -206,7 +209,7 @@ Key invariants:
   `stageText`. `outputs` is an array of `{ kind: "mp4" | "gif" | "avif",
   name, size, tier?: "full" | "sharable" | "preview" }` for files under
   the video's `out/<videoId>/`; for dated videos `name` may be a
-  relative path like `sharable/clip1-note.gif`,
+  relative path like `sharable/clip1-note.mp4`,
   `Compilations/<note>-combined.mp4`, or
   `Compilations/Preview/<note>-Preview.mp4`; `tier` is absent on old
   jobs. Combined jobs push the full compilation in its own folder
@@ -255,10 +258,13 @@ Full narrative and the exact argument recipes in
   AAC 192k + `asetpts,apad` with audio. Duration verified within
   1.5 frames, one retry, second miss = warning (file kept).
 - **GIF / AVIF**: one shared full-res intermediate mp4 (clip frame,
-  crop, `anim.fps`) feeds every tier. ALWAYS two versions per format:
-  a **full** tier (full resolution, uncapped, export dir root) and a
-  **sharable** tier (longest edge at `anim.maxEdge` via `sharableCap`,
-  capped at `anim.maxMB`, in `sharable/`).
+  crop, `anim.fps`) feeds every animated tier. A **full** tier per
+  selected format (full resolution, uncapped, export dir root) plus
+  ONE **sharable** tier: an audio-less mp4 at `anim.maxEdge` (longest
+  edge, via `sharableCap`) and `anim.fps`, crf20, capped at `anim.maxMB`
+  through the ping-pong rung ladder (first rung under the cap wins,
+  emergency rung, fail if still over), in `sharable/` named like the
+  clip's mp4.
 - **Combined MP4 (compilations)**: MP4 only, ONE job per same-name
   group with 2+ parts, IN ADDITION to the parts' individual exports.
   Per-part frame-accurate segments (group target size, 0.5s fades,
@@ -428,7 +434,7 @@ The full per-component tour lives in **docs/ui-conventions.md**
 
 ## Verification
 
-- `bun test` - 311 unit tests over the pure libs (times, bitrate,
+- `bun test` - 307 unit tests over the pure libs (times, bitrate,
   avif, ladder, names, vodDate, crop, combine, args, clipsTxt, clips,
   types, jobs, stages, exportView, clipSession, layout, filmstrip,
   dialogStack, ingest, range, jobFiles, ffmpeg's once).
@@ -436,9 +442,9 @@ The full per-component tour lives in **docs/ui-conventions.md**
 - End-to-end: load a video by path, mark in/out, draw a crop, export;
   check the job output with ffprobe (duration within 1.5 frames of the
   requested range, expected fps, audio stream when expected, full-tier
-  gif/avif at source resolution uncapped, sharable tier's longest edge
-  at maxEdge (or the crop's longest edge when smaller) within the size
-  cap, avif codec `av1`) and confirm
+  gif/avif at source resolution uncapped, the sharable mp4 audio-less
+  with its longest edge at maxEdge (or the crop's longest edge when
+  smaller) within the size cap, avif codec `av1`) and confirm
   `GET /api/videos/<id>/file` answers 206 for a Range request. A
   combined export writes `Compilations/<note>-combined.mp4` (one file,
   all parts, 0.5s fades) plus `Compilations/Preview/<note>-Preview.mp4`

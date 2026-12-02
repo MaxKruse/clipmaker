@@ -10,6 +10,7 @@ import {
   buildGifStage3Args,
   buildMp4Args,
   buildPreviewArgs,
+  buildShareMp4Args,
 } from "../src/lib/args";
 
 const CROP = { x: 0, y: 0, w: 1280, h: 720, angle: 0 };
@@ -142,16 +143,6 @@ describe("buildGifStage3Args", () => {
     ]);
   });
 
-  test("axis h scales the height (portrait crop): the longest edge is the target", () => {
-    expect(
-      buildGifStage3Args({ in: "inter.mp4", pal: "pal.png", out: "out.gif", fps: 25, edge: 512, axis: "h" }),
-    ).toEqual([
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
-      "-i", "inter.mp4", "-i", "pal.png",
-      "-lavfi", "fps=25,scale=-2:512:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5",
-      "out.gif",
-    ]);
-  });
 });
 
 describe("buildPreviewArgs", () => {
@@ -184,35 +175,42 @@ describe("buildAvifArgs", () => {
     ]);
   });
 
-  test("sharable rung: scale to the rung edge and fps filter", () => {
-    expect(
-      buildAvifArgs({ in: "inter.mp4", out: "clip1.avif", crf: 29, encoder: "libsvtav1", scaleTo: 640, fps: 25 }),
-    ).toEqual([
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
-      "-i", "inter.mp4",
-      "-vf", "scale=640:-2:flags=lanczos,fps=25",
-      "-c:v", "libsvtav1", "-crf", "29", "-pix_fmt", "yuv420p",
-      "-an", "clip1.avif",
-    ]);
-  });
-
-  test("axis h scales the height (portrait crop): the longest edge is the target", () => {
-    expect(
-      buildAvifArgs({ in: "inter.mp4", out: "clip1.avif", crf: 29, encoder: "libsvtav1", scaleTo: 640, fps: 25, axis: "h" }),
-    ).toEqual([
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
-      "-i", "inter.mp4",
-      "-vf", "scale=-2:640:flags=lanczos,fps=25",
-      "-c:v", "libsvtav1", "-crf", "29", "-pix_fmt", "yuv420p",
-      "-an", "clip1.avif",
-    ]);
-  });
-
   test("libaom fallback uses the same shape", () => {
     const args = buildAvifArgs({ in: "a.mp4", out: "b.avif", crf: 42, encoder: "libaom-av1" });
     const iv = args.indexOf("-c:v");
     expect(args.slice(iv, iv + 5)).toEqual(["-c:v", "libaom-av1", "-crf", "42", "-pix_fmt"]);
     expect(args[args.length - 1]).toBe("b.avif");
+  });
+});
+
+describe("buildShareMp4Args", () => {
+  test("x264 crf rung, landscape axis w: audio-less, quality-based, faststart", () => {
+    expect(
+      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 30, edge: 750, axis: "w", encoder: "libx264", crf: 20 }),
+    ).toEqual([
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+      "-i", "inter.mp4",
+      "-vf", "scale=750:-2:flags=lanczos,fps=30,setpts=PTS-STARTPTS",
+      "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-profile:v", "high",
+      "-an", "-movflags", "+faststart", "clip1.mp4",
+    ]);
+  });
+
+  test("portrait axis h scales the height: the longest edge is the target", () => {
+    const args = buildShareMp4Args({ in: "a.mp4", out: "b.mp4", fps: 25, edge: 512, axis: "h", encoder: "libx264", crf: 20 });
+    expect(args[args.indexOf("-vf") + 1]).toBe("scale=-2:512:flags=lanczos,fps=25,setpts=PTS-STARTPTS");
+  });
+
+  test("nvenc uses constqp (the same quality block as the combo share)", () => {
+    expect(
+      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 25, edge: 750, axis: "w", encoder: "h264_nvenc", crf: 20 }),
+    ).toEqual([
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+      "-i", "inter.mp4",
+      "-vf", "scale=750:-2:flags=lanczos,fps=25,setpts=PTS-STARTPTS",
+      "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "constqp", "-cq", "20", "-profile:v", "high",
+      "-an", "-movflags", "+faststart", "clip1.mp4",
+    ]);
   });
 });
 

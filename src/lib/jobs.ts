@@ -10,9 +10,10 @@ export function resolveTier(o: JobOutput): "full" | "sharable" | "preview" {
 
 /**
  * The output a download link points at. One job carries several outputs of
- * the same kind (the full and the sharable tier of gif/avif), so the tier is
- * part of the lookup; a link without a tier keeps the first match, which is
- * what the links written before the tiers pointed at.
+ * the same kind (the full and the sharable tier of a clip - the sharable
+ * one is its audio-less mp4), so the tier is part of the lookup; a link
+ * without a tier keeps the first match, which is what the links written
+ * before the tiers pointed at.
  */
 export function findOutput(outputs: JobOutput[], kind: string, tier?: string): JobOutput | undefined {
   for (const o of outputs) {

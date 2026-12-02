@@ -40,43 +40,45 @@ the in-point, not the first frame after it.
   constant shared with the sharable check in `runner.ts`); one retry; a
   second miss becomes a `job.warning` (the file is kept).
 
-## GIF / AVIF dual tier (never gif/avif-from-VOD)
+## Animated tiers (never gif/avif-from-VOD)
 
 One shared full-res intermediate mp4 is cut first at the clip's frame
 (same floored start as the MP4, crop applied, at `anim.fps`) and feeds
-every tier. Each clip with gif and/or avif selected ALWAYS produces two
-versions per format:
+every animated tier. Each clip with gif and/or avif selected produces:
 
-- **full** tier: full resolution (crop size if cropped, else source size)
-  at `anim.fps`, uncapped, at the export dir root;
-- **sharable** tier: longest edge scaled to `anim.maxEdge` (`sharableCap`
-  picks the axis, so a portrait crop scales the height), capped at
-  `anim.maxMB`, in `sharable/`. Sharable gif files carry the winning
-  rung's edge suffix (`-<edge>`, e.g. `-750` when the ladder's first
-  sub-cap rung is 750px, not the requested maxEdge).
+- **full** tier per selected format: full resolution (crop size if
+  cropped, else source size) at `anim.fps`, uncapped, at the export dir
+  root;
+- **sharable** tier: ONE audio-less mp4 per clip (Twitter does not play
+  AVIF, and the GIFs come out too big) - the intermediate's longest edge
+  scaled to `anim.maxEdge` (`sharableCap` picks the axis, so a portrait
+  crop scales the height), at `anim.fps`, capped at `anim.maxMB`, in
+  `sharable/`. It is named like the clip's mp4 (`clipN[-note].mp4`), so
+  the tier chip in the export modal is what tells the two apart.
 
-### GIF
+### GIF (full tier)
 
-Shared `palettegen` from the full-res cut (256 colors, `stats_mode=full`);
-full tier = one stage-3 encode at full size@anim.fps, no cap; sharable
-tier = the ping-pong quality ladder (`buildLadder`): each edge step
-(maxEdge x 1.0, .75, .625, .5, .375, .25, even-floored, capped at the
-full tier's longest edge via `sharableCap` and scaled on that axis so it
-never upscales) is tried at anim.fps and then at 5/6 x anim.fps (the
-recipe's 30 -> 25), highest quality first, taking the first rung whose
-file is <= maxMB. Duplicated (edge, fps) pairs from even-floor collapse
-at small edges are deduped. An emergency 0.1875-edge rung at the stepped
-fps is tried last; if it still exceeds the cap the job fails.
+Shared `palettegen` from the full-res cut (256 colors,
+`stats_mode=full`); one stage-3 encode at full size@anim.fps, no cap.
 
-### AVIF
+### AVIF (full tier)
 
-Full tier = one crf30 encode at full size, no cap; sharable tier = the
-3-axis ladder (`buildAvifLadder`): the same fps/edge ping-pong grid as
-the GIF, repeated per CRF step (25, 29, 33, 36 - CRF only degrades after
-the whole grid is exhausted, 48 rungs), first file <= maxMB wins; an
-emergency maxEdge@anim.fps@crf40 rung is tried last; if it still exceeds
-the cap the job fails. Duration verify uses the winning rung's fps
-(sharable check = warn, not retry).
+One crf30 encode at full size, no cap.
+
+### Sharable mp4
+
+The quality rung ladder (`buildLadder`, the same ping-pong edge x fps
+grid as before: each edge step - maxEdge x 1.0, .75, .625, .5, .375,
+.25, even-floored, capped at the full tier's longest edge via
+`sharableCap` and scaled on that axis so it never upscales - is tried at
+anim.fps and then at 5/6 x anim.fps, deduped) is walked top-down: each
+rung is the intermediate scaled to the rung's edge at the rung's fps,
+encoded quality-based at crf20 (x264 slow, or nvenc **constqp** cq20 -
+this nvenc build has no `crf` rc value) so a smaller rung is a smaller
+file, audio-less, `+faststart`. The first rung whose file is <= maxMB
+wins; an emergency 0.1875-edge rung at the stepped fps is tried last; if
+it still exceeds the cap the job fails. Duration verify uses the winning
+rung's fps (sharable check = warn, not retry).
 
 ## Combined MP4 (compilations)
 

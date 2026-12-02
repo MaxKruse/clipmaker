@@ -103,9 +103,8 @@ export function buildGifPaletteArgs(s: { in: string; out: string }): string[] {
 }
 
 /**
- * GIF stage 3: final pass from temp mp4 + palette for one ladder rung.
- * `edge` is the target for the frame's longest edge (`axis`); the full
- * tier passes the frame width with the default axis "w" (a no-op scale).
+ * GIF stage 3: final pass from temp mp4 + palette for the full tier:
+ * the frame width is the scale target (a no-op scale at the full size).
  */
 export function buildGifStage3Args(s: {
   in: string;
@@ -113,14 +112,12 @@ export function buildGifStage3Args(s: {
   out: string;
   fps: number;
   edge: number;
-  axis?: "w" | "h";
 }): string[] {
-  const scale = s.axis === "h" ? `scale=-2:${s.edge}:flags=lanczos` : `scale=${s.edge}:-2:flags=lanczos`;
   return [
     "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
     "-i", s.in, "-i", s.pal,
     "-lavfi",
-    `fps=${s.fps},${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`,
+    `fps=${s.fps},scale=${s.edge}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`,
     s.out,
   ];
 }
@@ -129,35 +126,57 @@ export type AvifEncoder = "libsvtav1" | "libaom-av1";
 
 /**
  * AVIF: animated AV1 into the avif (ISOBMFF) muxer, from the full-res
- * temp intermediate. Sharable rungs pass `scaleTo` (the rung edge,
- * targeted at the frame's longest edge per `axis`) and `fps` (rung fps);
- * the full tier encodes as-is. The crf is the size control.
+ * temp intermediate - full tier only (no scaling: the intermediate is
+ * already cropped and at the anim fps). The crf is the quality control.
  */
 export function buildAvifArgs(s: {
   in: string;
   out: string;
   crf: number;
   encoder: AvifEncoder;
-  scaleTo?: number;
-  fps?: number;
-  axis?: "w" | "h";
 }): string[] {
-  const vf = [
-    s.scaleTo
-      ? s.axis === "h"
-        ? `scale=-2:${s.scaleTo}:flags=lanczos`
-        : `scale=${s.scaleTo}:-2:flags=lanczos`
-      : null,
-    s.fps ? `fps=${s.fps}` : null,
-  ]
-    .filter(Boolean)
-    .join(",");
+  return [
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    "-i", s.in,
+    "-c:v", s.encoder, "-crf", String(s.crf), "-pix_fmt", "yuv420p",
+    "-an", s.out,
+  ];
+}
+
+/**
+ * Sharable-tier rung: the full-res intermediate (already cropped and at
+ * the anim fps) scaled to the rung edge (the frame's longest edge per
+ * `axis`) at the rung fps, audio-less, quality-based encode (the same
+ * quality block as the combined preview tier, so a smaller rung is a
+ * smaller file), muxed as mp4 with the moov atom up front.
+ */
+export function buildShareMp4Args(s: {
+  in: string;
+  out: string;
+  fps: number;
+  edge: number;
+  axis: "w" | "h";
+  encoder: Mp4Encoder;
+  crf: number;
+}): string[] {
+  const scale =
+    s.axis === "h" ? `scale=-2:${s.edge}:flags=lanczos` : `scale=${s.edge}:-2:flags=lanczos`;
   const a = [
     "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
     "-i", s.in,
+    "-vf", `${scale},fps=${s.fps},setpts=PTS-STARTPTS`,
   ];
-  if (vf) a.push("-vf", vf);
-  a.push("-c:v", s.encoder, "-crf", String(s.crf), "-pix_fmt", "yuv420p", "-an", s.out);
+  if (s.encoder === "h264_nvenc") {
+    // constqp, not "crf": this nvenc build has no crf rc value (the
+    // -cq there is the constant QP, the same quality knob as x264's crf).
+    a.push(
+      "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "constqp",
+      "-cq", String(s.crf), "-profile:v", "high",
+    );
+  } else {
+    a.push("-c:v", "libx264", "-preset", "slow", "-crf", String(s.crf), "-profile:v", "high");
+  }
+  a.push("-an", "-movflags", "+faststart", s.out);
   return a;
 }
 

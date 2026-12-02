@@ -18,15 +18,11 @@ describe("clipFileName", () => {
     expect(clipFileName(2, "Cuteness Overload", "mp4")).toBe("clip2-Cuteness Overload.mp4");
   });
 
-  test("gif appends longest edge", () => {
-    expect(clipFileName(4, "Cute", "gif", 640)).toBe("clip4-Cute-640.gif");
-    expect(clipFileName(3, undefined, "gif", 512)).toBe("clip3-512.gif");
-  });
-
-  test("avif never appends an edge (it keeps the max edge)", () => {
+  test("gif and avif use the plain name (no edge suffix)", () => {
+    expect(clipFileName(4, "Cute", "gif")).toBe("clip4-Cute.gif");
+    expect(clipFileName(3, undefined, "gif")).toBe("clip3.gif");
     expect(clipFileName(4, "Cute", "avif")).toBe("clip4-Cute.avif");
     expect(clipFileName(3, undefined, "avif")).toBe("clip3.avif");
-    expect(clipFileName(3, undefined, "avif", 1024)).toBe("clip3.avif");
   });
 
   test("note never starts/ends with dash", () => {

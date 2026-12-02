@@ -17,13 +17,10 @@ test("renders the pipeline stages in the legacy wording", () => {
     [{ id: "anim-cut" }, "anim: cut (full-res)"],
     [{ id: "gif-palette" }, "gif: palette"],
     [{ id: "gif-full", edge: 1920, fps: 30 }, "gif: full 1920p30"],
-    [{ id: "gif-rung", edge: 512, fps: 25, index: 8, total: 12 }, "gif: sharable 512p25 (8/12)"],
-    [{ id: "gif-emergency", edge: 48, fps: 20 }, "gif: sharable 48p20 (emergency)"],
-    [{ id: "gif-verify" }, "gif: verify"],
     [{ id: "avif-full", encoder: "libsvtav1", crf: 30 }, "avif: full libsvtav1 crf30"],
-    [{ id: "avif-rung", crf: 29, edge: 854, fps: 30, index: 13, total: 48 }, "avif: sharable crf29 854p30 (13/48)"],
-    [{ id: "avif-emergency", crf: 40, edge: 256, fps: 30 }, "avif: sharable crf40 256p30 (emergency)"],
-    [{ id: "avif-verify" }, "avif: verify"],
+    [{ id: "share-rung", edge: 750, fps: 30, index: 1, total: 12 }, "share: 750p30 (1/12)"],
+    [{ id: "share-emergency", edge: 186, fps: 25 }, "share: 186p25 (emergency)"],
+    [{ id: "share-verify" }, "share: verify"],
   ];
   for (const [stage, text] of cases) {
     expect(stageText(stage)).toBe(text);

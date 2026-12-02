@@ -240,8 +240,10 @@ not be lost are restated (short) in AGENTS.md.
   is the shared `JobStateDot` (ExportModal.tsx). Header shows the
   overall percentage (mean over jobs); each row shows a status chip,
   the stage text, a per-job bar, and the finished outputs as download
-  buttons (file name + size; the sharable tier is recognizable by its
-  `-<edge>` name suffix); a `cancel` button (queued/running rows only)
+  buttons (file name + size; when a job carries two outputs of the same
+  kind, a `full` / `sharable` tier chip tells them apart - the
+  sharable one is the clip's audio-less mp4); a `cancel` button
+  (queued/running rows only)
   calls `DELETE /api/jobs/[id]` and the row then settles as
   `error: "cancelled by user"`. Footer: `clear finished` (shown only
   when settled with at least one done; clears done/error jobs and

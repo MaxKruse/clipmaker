@@ -5,8 +5,10 @@ your disk (or upload a file), scrub it, mark in/out points, optionally crop
 and rotate the frame (to level a tilted shot), mute the audio, pick a
 quality and frame rate, and export each
 clip as an MP4 and/or a GIF and/or an animated AVIF. Every GIF/AVIF export
-comes in two versions: a full-quality, full-resolution original, and a
-size-capped "sharable" copy that fits the cap you set.
+comes with a full-quality, full-resolution original, and every clip that
+includes one of them additionally gets ONE size-capped, audio-less
+"sharable" MP4 that fits the cap you set - the copy meant for sharing
+(Twitter does not play AVIF, and GIFs come out too big).
 
 Everything runs on your machine: the video files never leave it, and
 exports are encoded with your local `ffmpeg` (NVENC GPU encoding is
@@ -98,7 +100,7 @@ port).
    (10/25/48 MB) plus a maximum edge length (256-1440 px, default 1000)
    for the sharable copy - it is never upscaled, so a crop smaller than
    the max edge just keeps the best resolution it has. The full-res
-   original is always exported with it, no cap. AVIF encodes are slow,
+   originals are always exported with it, no cap. AVIF encodes are slow,
    so a clip that includes AVIF warns in yellow once it is longer than
    45 seconds and in red above 60 seconds. The **Settings** page (the
    Settings button in the top bar) sets these options once for all new
@@ -134,7 +136,7 @@ port).
    several jobs run in parallel (two at a time by default, raise it
    with the CLIPMAKER_CONCURRENCY env var).
    A front-and-center export view opens: an overall progress bar plus a
-   progress bar and stage text per clip (e.g. `gif: sharable 512p25
+   progress bar and stage text per clip (e.g. `share: 512p25
    (8/12)` or `preview: 720p30 (1/2)`), and download links for every
    finished file. While it is
    working you can minimize it to a small pill in the bottom-right
@@ -250,17 +252,18 @@ original must stay in place, use "Add by path" instead.
   folder (moves the file into `uploads/`).
 - The app assumes it runs on the same machine as the videos (it cannot
   reach paths on other hosts).
-- GIFs are built in three stages (cut, palette, encode); the sharable
-  copy shrinks automatically through ever smaller sizes and slightly
-  lower frame rates (alternating) until it fits the size cap, and the
-  job fails with an error if even the smallest rung exceeds it. The full-res copy has no cap and can be large (a 10s 1080p
-  GIF is easily 100 MB+).
+- GIFs are built in three stages (cut, palette, encode); the full-res
+  copy has no cap and can be large (a 10s 1080p GIF is easily 100 MB+).
+- The sharable copy is an audio-less MP4 (the one meant for sharing):
+  the full-res cut scaled to the max edge, at the GIF/AVIF frame rate,
+  quality-based. It shrinks automatically through ever smaller sizes
+  and slightly lower frame rates (alternating) until it fits the size
+  cap, and the job fails with an error if even the smallest rung
+  exceeds it.
 - Animated AVIF needs an ffmpeg with an AV1 encoder (`libsvtav1` is
   preferred, `libaom-av1` is the fallback); without one the AVIF jobs
   fail with a clear error and the MP4/GIF exports are unaffected. AVIF
   encodes are slower than GIFs but far smaller at the same quality.
-  The sharable AVIF copy shrinks the same way as the sharable GIF -
-  size and frame rate first, then quality.
 - The preview copy of a combined file is not the finished file shrunk -
   it is a condensed cut: every part contributes its middle section
   (about 3 minutes of content total, 8-15s per part), re-encoded at a
@@ -280,6 +283,6 @@ original must stay in place, use "Add by path" instead.
 - Check the browser console and the terminal running the dev server for
   errors.
 - `bun test` runs the unit test suite; `bunx tsc --noEmit` typechecks.
-- Job errors and warnings are shown in the export view (e.g. a GIF that
-  could not be shrunk to the cap).
+- Job errors and warnings are shown in the export view (e.g. a sharable
+  copy that could not be shrunk to the cap).
 - File issues to the repo's issue tracker.

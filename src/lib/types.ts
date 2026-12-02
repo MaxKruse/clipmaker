@@ -37,7 +37,8 @@ export interface VideoInfo {
   sizeBytes: number;
 }
 
-/** Animated-image export options (GIF and AVIF share the same knobs). */
+/** Animated export options: GIF and AVIF share the same knobs, and they
+ * also drive the clip's sharable mp4 (its fps, size cap, and max edge). */
 export interface AnimOpts {
   /** Frame rate of the shared intermediate cut and both tiers. */
   fps: number;
@@ -119,7 +120,8 @@ export interface JobOutput {
   size: number;
   /**
    * "full" = full-quality/full-res original, "sharable" = a clip's
-   * size-capped copy, "preview" = a compilation's middle-sections file.
+   * size-capped audio-less mp4, "preview" = a compilation's
+   * middle-sections file.
    */
   tier?: "full" | "sharable" | "preview";
 }

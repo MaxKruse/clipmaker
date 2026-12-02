@@ -101,8 +101,8 @@ function JobRow({ job, onCancel }: { job: Job; onCancel?: (id: string) => void }
         <div className="flex flex-wrap gap-1.5">
           {job.outputs.map((o) => {
             const tier = resolveTier(o);
-            // Label the two gif/avif versions (full vs sharable); a lone
-            // mp4 output has nothing to be confused with.
+            // Label outputs by tier when a job carries two of the same
+            // kind (the full tier and the sharable copy can share one).
             const ambiguous = job.outputs.filter((x) => x.kind === o.kind).length > 1;
             return (
               <a key={o.name} className="btn btn-sm" href={`/api/jobs/${job.id}/file?k=${o.kind}&t=${tier}`} download>

@@ -232,8 +232,8 @@ export function OptionsPanel({
           summary={`${draft.anim.fps} fps · ${draft.anim.maxMB} MB cap · ${draft.anim.maxEdge} px`}
         >
           <p className="text-xs leading-relaxed text-muted">
-            Each clip exports two versions: a full-res original, and a size-capped copy in{" "}
-            <span className="font-mono">sharable/</span>.
+            Each clip exports a full-res original per format, plus ONE audio-less mp4 in{" "}
+            <span className="font-mono">sharable/</span> for sharing (Twitter does not play AVIF, and GIFs come out too big).
           </p>
           {avifLevel !== "none" && (
             <p className={avifLevel === "danger" ? "text-xs leading-relaxed text-danger" : "text-xs leading-relaxed text-warn"}>
