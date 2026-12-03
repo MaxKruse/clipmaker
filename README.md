@@ -76,7 +76,10 @@ port).
    video at furthest; `Shift` + scroll or `Shift` + drag pans the
    view, and double-click (or the `fit` button) returns to the whole
    video. While dragging the range near a track edge, the view
-   auto-scrolls, so you can carry a clip across the whole video.
+   auto-scrolls, so you can carry a clip across the whole video. The
+   video's committed clips show as thin bands on the track (hover one for
+   its note and times); clicking a band previews that clip like clicking
+   it in the queue.
    While you drag the in/out handles (or draw a new range), playback is
    temporarily paused so the frame under your pointer stays exactly
    where you put it; if it was playing, it resumes when you let go.
@@ -84,7 +87,7 @@ port).
    plain click plants a small crop at that point; with a crop already
    there, a click outside it keeps it). You can move it,
    resize it from any of the 8 handles, and lock the aspect ratio
-   (16:9, 1:1, source). To straighten a tilted shot, grab the round
+   (16:9, 1:1, 9:16 for vertical/Shorts, 4:5, source). To straighten a tilted shot, grab the round
    handle just outside a corner and drag - the crop turns about its
    center and is exported level (no black corners). A live preview shows the
    exact frame that will
@@ -116,7 +119,9 @@ port).
    selected clip in place, and everything is saved automatically, so
    your clips are there after a reload. Selecting an existing clip
    edits it the same way. You can queue several clips from one video
-   and export them all at once.
+   and export them all at once. Every row has an **export** button that
+   exports just that clip (skipping the plan), and deleting a clip asks
+   for confirmation first.
 6. **Export** - clicking "Export" first opens an export plan: your
    clips as a card list with a checkbox each (all ticked by default), a
    select-all, and a **"compilations"** pane with a checkbox on every
@@ -147,7 +152,12 @@ port).
    with the outputs until you close it. Any queued or running row has a
    cancel button: it stops just that job (kills its ffmpeg process and
    deletes its temp files) and marks it `cancelled by user`, leaving
-   the rest of the batch to finish. Files are also written to
+   the rest of the batch to finish. A failed row (anything except a
+   user cancel) has a **retry** button: it re-exports the clip snapshot
+   that job had, at the same queue position (a failed compilation
+   re-exports its parts and the combined file). Each finished row's
+   files sit next to an **open folder** button that reveals the video's
+   export folder in your file manager. Files are also written to
    `out/<video-id>/` on disk, sharable copies in
    `out/<video-id>/sharable/`, combined files in
    `out/<video-id>/Compilations/`, and their previews in
