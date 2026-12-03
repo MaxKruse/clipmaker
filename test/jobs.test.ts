@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { batchTimeLabel, findOutput, groupBatches, isActiveJob, jobCounts, resolveTier, sortJobs } from "../src/lib/jobs";
+import { batchTimeLabel, findOutput, groupBatches, isActiveJob, jobCounts, retryRequest, resolveTier, sortJobs } from "../src/lib/jobs";
 import { defaultClip, type Job, type JobOutput } from "../src/lib/types";
 
 const job = (id: string, clipNo: number, createdAt: number): Job => ({
@@ -139,5 +139,31 @@ describe("groupBatches", () => {
 describe("batchTimeLabel", () => {
   test("formats createdAt as zero-padded HH:MM:SS", () => {
     expect(batchTimeLabel(1731000000000)).toMatch(/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/);
+  });
+});
+
+describe("retryRequest", () => {
+  test("a single-clip job re-exports its clip snapshot at the same queue position", () => {
+    const j = job("j1", 3, 1);
+    j.clip.note = "funny";
+    expect(retryRequest(j)).toEqual({
+      clips: [j.clip],
+      nos: [3],
+      combine: [],
+    });
+  });
+
+  test("a combined job re-exports the group's parts and its combine key", () => {
+    const j = job("j2", 1, 1);
+    const parts = [
+      { ...defaultClip("Highlight"), id: "p1" },
+      { ...defaultClip("  highlight "), id: "p2" },
+    ];
+    j.clips = parts;
+    expect(retryRequest(j)).toEqual({
+      clips: parts,
+      nos: [],
+      combine: ["highlight"],
+    });
   });
 });

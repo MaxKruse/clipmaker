@@ -59,8 +59,22 @@ function StatusChip({ job }: { job: Job }) {
   );
 }
 
-function JobRow({ job, onCancel }: { job: Job; onCancel?: (id: string) => void }) {
+function JobRow({
+  job,
+  onCancel,
+  onRetry,
+  onOpenFolder,
+}: {
+  job: Job;
+  onCancel?: (id: string) => void;
+  /** Re-enqueue this job (its clip snapshot, same queue position). */
+  onRetry?: (job: Job) => void;
+  /** Open the video's export folder in the OS file manager. */
+  onOpenFolder?: (videoId: string) => void;
+}) {
   const active = job.status === "queued" || job.status === "running";
+  // A user cancel is a deliberate "stop"; retrying it would undo the choice.
+  const retryable = job.status === "error" && job.error !== "cancelled by user";
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-panel2 p-3">
       <div className="flex items-center gap-2">
@@ -74,6 +88,11 @@ function JobRow({ job, onCancel }: { job: Job; onCancel?: (id: string) => void }
         {active && onCancel && (
           <button className="btn btn-sm btn-danger" onClick={() => onCancel(job.id)}>
             cancel
+          </button>
+        )}
+        {!active && retryable && onRetry && (
+          <button className="btn btn-sm" onClick={() => onRetry(job)}>
+            retry
           </button>
         )}
         <StatusChip job={job} />
@@ -112,6 +131,15 @@ function JobRow({ job, onCancel }: { job: Job; onCancel?: (id: string) => void }
               </a>
             );
           })}
+          {onOpenFolder && (
+            <button
+              className="btn btn-sm"
+              title="open the export folder in the file manager"
+              onClick={() => onOpenFolder(job.videoId)}
+            >
+              open folder
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -125,6 +153,10 @@ interface Props {
   onClear?: () => void;
   /** Cancel a queued/running job by id (the cancel button in each row). */
   onCancel?: (id: string) => void;
+  /** Re-enqueue a failed job by row (the retry button). */
+  onRetry?: (job: Job) => void;
+  /** Open a video's export folder in the OS file manager. */
+  onOpenFolder?: (videoId: string) => void;
 }
 
 /**
@@ -132,7 +164,7 @@ interface Props {
  * running (spinner, per-clip progress bars, stage text, overall bar) and
  * stays open with the finished outputs until the user closes it.
  */
-export function ExportModal({ jobs, onDismiss, onClear, onCancel }: Props) {
+export function ExportModal({ jobs, onDismiss, onClear, onCancel, onRetry, onOpenFolder }: Props) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   if (jobs.length === 0) return null;
@@ -202,7 +234,7 @@ export function ExportModal({ jobs, onDismiss, onClear, onCancel }: Props) {
               </span>
             )}
             {batch.map((j) => (
-              <JobRow key={j.id} job={j} onCancel={onCancel} />
+              <JobRow key={j.id} job={j} onCancel={onCancel} onRetry={onRetry} onOpenFolder={onOpenFolder} />
             ))}
           </div>
         ))}

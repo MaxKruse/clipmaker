@@ -18,7 +18,7 @@ import { initialPlayhead } from "@/lib/clips";
 import type { TxtClip } from "@/lib/clipsTxt";
 import { clipSessionReducer, initialClipSession } from "@/lib/clipSession";
 import { LAYOUT_LIMITS, defaultLayout, loadLayout, saveLayout, type SeamKey, type WorkLayout } from "@/lib/layout";
-import { isActiveJob } from "@/lib/jobs";
+import { isActiveJob, retryRequest } from "@/lib/jobs";
 import { MIN_CLIP_SECONDS, defaultClip, defaultClipDefaults, newId, type ClipDefaults, type ClipSpec, type Job, type VideoInfo } from "@/lib/types";
 
 const freshDraft = (v: VideoInfo, d: ClipDefaults): ClipSpec => ({
@@ -559,6 +559,40 @@ export default function Page() {
       .catch(() => {});
   };
 
+  // Retry a settled job: re-enqueue exactly what that job exported (its
+  // clip snapshot, not the video's current clip list). On failure the
+  // reason replaces the row's error (e.g. the video was deleted).
+  const retryJob = (job: Job) => {
+    const req = retryRequest(job);
+    fetch("/api/export", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        videoId: job.videoId,
+        clips: req.clips,
+        nos: req.nos,
+        ...(req.combine.length > 0 ? { combine: req.combine } : {}),
+      }),
+    })
+      .then(async (res) => {
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error ?? res.statusText);
+        return fetch("/api/jobs").then((r) => r.json());
+      })
+      .then((j: Job[]) => setJobs(j))
+      .catch((e) => {
+        setJobs((all) =>
+          all.map((x) => (x.id === job.id ? { ...x, error: e instanceof Error ? e.message : String(e) } : x)),
+        );
+      });
+  };
+
+  // Reveal the video's export folder in the OS file manager (the files
+  // the downloads point at). Fire and forget: a failed open is no news.
+  const openExportFolder = (videoId: string) => {
+    fetch(`/api/videos/${videoId}/open`).catch(() => {});
+  };
+
   return (
     <div className="flex min-h-screen flex-col gap-3 p-4 xl:h-screen">
       <div className="flex flex-wrap items-center gap-3">
@@ -717,7 +751,14 @@ export default function Page() {
         </div>
       )}
       {exportView.view === "modal" && jobs.length > 0 ? (
-        <ExportModal jobs={jobs} onDismiss={exportView.dismiss} onClear={clearFinished} onCancel={cancelOne} />
+        <ExportModal
+          jobs={jobs}
+          onDismiss={exportView.dismiss}
+          onClear={clearFinished}
+          onCancel={cancelOne}
+          onRetry={retryJob}
+          onOpenFolder={openExportFolder}
+        />
       ) : (
         <ExportPill jobs={jobs} onView={exportView.show} />
       )}
