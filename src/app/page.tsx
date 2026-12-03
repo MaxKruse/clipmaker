@@ -487,7 +487,11 @@ export default function Page() {
 
   const deleteClip = (id: string) => {
     if (!activeId) return;
-    const rest = (clips[activeId] ?? []).filter((c) => c.id !== id);
+    // The save is debounced and instant: a misclicked delete is gone for
+    // good, so ask first (like removing a video).
+    const c = (clips[activeId] ?? []).find((x) => x.id === id);
+    if (!confirm(`Delete the clip "${c?.note || "unnamed"}"?`)) return;
+    const rest = (clips[activeId] ?? []).filter((x) => x.id !== id);
     setClips((all) => ({ ...all, [activeId]: rest }));
     if (selectedId === id) {
       if (rest[0]) selectClip(rest[0].id);
@@ -702,6 +706,7 @@ export default function Page() {
               onSelect={selectClip}
               onDelete={deleteClip}
               onExport={() => setExportPlan(true)}
+              onExportOne={(c) => startExport([c], [])}
             />
             </div>
           </div>
