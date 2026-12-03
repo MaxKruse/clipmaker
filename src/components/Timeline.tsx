@@ -27,6 +27,12 @@ interface Props {
   /** Clip range to frame when selected (padded on both sides), for
    * fine in/out adjustment. */
   focus?: { start: number; end: number } | null;
+  /** The video's committed clips, drawn as bands on the track. */
+  clips: { id: string; start: number; end: number; note: string }[];
+  /** The clip under preview (its band is highlighted). */
+  selectedId: string | null;
+  /** Click a clip band: select that clip (preview jump). */
+  onClipSelect: (id: string) => void;
 }
 
 type DragKind = "maybe" | "pan" | "draw" | "in" | "out" | "move";
@@ -45,7 +51,7 @@ const FOCUS_PAD = 5;
  * the view, and a double-click fits the whole video. While dragging a
  * range near the track edge, the view auto-scrolls so the content can
  * be carried across the whole video. */
-export function Timeline({ duration, time, inPoint, outPoint, onScrub, onIn, onOut, onMoveSel, onDraw, onClearRange, onDragChange, glow, focus }: Props) {
+export function Timeline({ duration, time, inPoint, outPoint, onScrub, onIn, onOut, onMoveSel, onDraw, onClearRange, onDragChange, glow, focus, clips, selectedId, onClipSelect }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef<{ kind: DragKind; startT: number; startX: number; origIn: number; origOut: number; viewStart: number; viewSpan: number } | null>(null);
   // A range drag is live (maybe-presses that stay a seek never report).
@@ -277,6 +283,23 @@ export function Timeline({ duration, time, inPoint, outPoint, onScrub, onIn, onO
           <div data-tl="out" className="absolute top-0 h-full w-3 cursor-ew-resize bg-accent/80" style={{ left: `calc(${pct(outPoint)} - 6px)` }} />
         </>
       )}
+      {/* Committed clips: bands on a top strip, so a long VOD's clip
+       * layout reads at a glance; click one to select it. Rendered AFTER
+       * the range overlay so a band stays visible/clickable even for the
+       * clip whose range is live. data-tl makes the track's pointer logic
+       * treat a band as inert (no seek/draw). */}
+      {clips.map((c) => (
+        <div
+          key={c.id}
+          data-tl="clip"
+          title={`${c.note || "unnamed"} · ${formatTime(c.start)} - ${formatTime(c.end)}`}
+          className={`absolute top-0 h-2 cursor-pointer rounded-b-sm ${
+            c.id === selectedId ? "bg-accent" : "bg-accent/40 hover:bg-accent/70"
+          }`}
+          style={{ left: pct(c.start), width: `calc(${pct(c.end)} - ${pct(c.start)})`, minWidth: 3 }}
+          onClick={() => onClipSelect(c.id)}
+        />
+      ))}
       {zoomed && (
         <div className="pointer-events-none absolute right-1 top-1 flex items-center gap-1.5">
           <span className="chip font-mono text-[10px] whitespace-nowrap text-muted">

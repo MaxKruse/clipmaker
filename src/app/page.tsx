@@ -644,6 +644,9 @@ export default function Page() {
               onClearRange={clearRange}
               glow={session.step === "set-times"}
               focus={session.focus}
+              clips={activeClips}
+              selectedId={selectedId}
+              onClipSelect={selectClip}
             />
             <Resizer
               dir="row"
