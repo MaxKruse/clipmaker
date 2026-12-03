@@ -18,6 +18,13 @@ caller, the export-dir path rule) live in AGENTS.md.
   first cancels the video's queued/running exports (queued settle at
   once, running are killed and their late settle is a no-op on the
   gone video), then drops ALL of the video's jobs.
+- `GET /api/videos/[id]/open` - reveals the video's export folder in the
+  OS file manager: `mkdir -p exportDir(OUT_DIR, id)` (the runner's dated
+  subfolder rule), then spawn `explorer` (Windows) / `open` (macOS) /
+  `xdg-open` with the folder path (detached, stderr swallowed); returns
+  `{ok: true}`. 404 for unknown videos or ids carrying path
+  separators (the `[id]` dynamic segment can match `a/b`, and a
+  path-injection attempt must not reach a shell).
 - `GET /api/videos/[id]/file` - byte-range streaming (206); the `<video>`
   element needs this for seeking.
 - `GET/PUT /api/videos/[id]/clips` - the video's project file: fetch

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { CropBox } from "@/lib/crop";
+import type { Aspect, CropBox } from "@/lib/crop";
 import { formatShort, formatTime } from "@/lib/times";
-import { CropOverlay, type Aspect } from "./CropOverlay";
+import { CropOverlay } from "./CropOverlay";
 
 interface StageProps {
   src: string;

@@ -1,4 +1,19 @@
-import type { Job, JobOutput } from "./types";
+import { combineKey } from "./combine";
+import type { ClipSpec, Job, JobOutput } from "./types";
+
+/**
+ * The POST /api/export body that retries a settled job. A single-clip job
+ * re-exports its own clip snapshot (not the video's current list) at the
+ * same queue position; a combined job re-exports the group's parts and the
+ * group's combine key - the parts get their individual jobs again, like the
+ * original export did.
+ */
+export function retryRequest(j: Job): { clips: ClipSpec[]; nos: number[]; combine: string[] } {
+  if (j.clips && j.clips.length >= 2) {
+    return { clips: j.clips, nos: [], combine: [combineKey(j.clips[0].note)] };
+  }
+  return { clips: [j.clip], nos: [j.clipNo], combine: [] };
+}
 
 /**
  * Tier of an output. Rows written before the tier field existed carry the

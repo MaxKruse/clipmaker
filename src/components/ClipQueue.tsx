@@ -15,10 +15,12 @@ interface Props {
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onExport: () => void;
+  /** Export just this clip (skips the plan modal). */
+  onExportOne: (clip: ClipSpec) => void;
 }
 
 export function ClipQueue({
-  clips, selectedId, exporting, exportError, attnAdd, onAdd, onSelect, onDelete, onExport,
+  clips, selectedId, exporting, exportError, attnAdd, onAdd, onSelect, onDelete, onExport, onExportOne,
 }: Props) {
   return (
     <div data-clips-panel className="panel flex h-full min-h-0 flex-col p-3">
@@ -70,7 +72,19 @@ export function ClipQueue({
               </span>
             )}
             <button
+              className="btn btn-sm"
+              title="export this clip"
+              disabled={exporting}
+              onClick={(e) => {
+                e.stopPropagation();
+                onExportOne(c);
+              }}
+            >
+              export
+            </button>
+            <button
               className="btn btn-sm btn-danger"
+              title="delete clip"
               onClick={(e) => {
                 e.stopPropagation();
                 onDelete(c.id);

@@ -2,7 +2,7 @@
 
 import { useEffect, useReducer, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ClipQueue } from "@/components/ClipQueue";
-import type { Aspect } from "@/components/CropOverlay";
+import type { Aspect } from "@/lib/crop";
 import { ExportModal } from "@/components/ExportModal";
 import { ExportPlanModal } from "@/components/ExportPlanModal";
 import { ExportPill } from "@/components/ExportPill";
@@ -18,7 +18,7 @@ import { initialPlayhead } from "@/lib/clips";
 import type { TxtClip } from "@/lib/clipsTxt";
 import { clipSessionReducer, initialClipSession } from "@/lib/clipSession";
 import { LAYOUT_LIMITS, defaultLayout, loadLayout, saveLayout, type SeamKey, type WorkLayout } from "@/lib/layout";
-import { isActiveJob } from "@/lib/jobs";
+import { isActiveJob, retryRequest } from "@/lib/jobs";
 import { MIN_CLIP_SECONDS, defaultClip, defaultClipDefaults, newId, type ClipDefaults, type ClipSpec, type Job, type VideoInfo } from "@/lib/types";
 
 const freshDraft = (v: VideoInfo, d: ClipDefaults): ClipSpec => ({
@@ -487,7 +487,11 @@ export default function Page() {
 
   const deleteClip = (id: string) => {
     if (!activeId) return;
-    const rest = (clips[activeId] ?? []).filter((c) => c.id !== id);
+    // The save is debounced and instant: a misclicked delete is gone for
+    // good, so ask first (like removing a video).
+    const c = (clips[activeId] ?? []).find((x) => x.id === id);
+    if (!confirm(`Delete the clip "${c?.note || "unnamed"}"?`)) return;
+    const rest = (clips[activeId] ?? []).filter((x) => x.id !== id);
     setClips((all) => ({ ...all, [activeId]: rest }));
     if (selectedId === id) {
       if (rest[0]) selectClip(rest[0].id);
@@ -553,6 +557,40 @@ export default function Page() {
       .then((r) => r.json())
       .then((j: Job[]) => setJobs(j))
       .catch(() => {});
+  };
+
+  // Retry a settled job: re-enqueue exactly what that job exported (its
+  // clip snapshot, not the video's current clip list). On failure the
+  // reason replaces the row's error (e.g. the video was deleted).
+  const retryJob = (job: Job) => {
+    const req = retryRequest(job);
+    fetch("/api/export", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        videoId: job.videoId,
+        clips: req.clips,
+        nos: req.nos,
+        ...(req.combine.length > 0 ? { combine: req.combine } : {}),
+      }),
+    })
+      .then(async (res) => {
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error ?? res.statusText);
+        return fetch("/api/jobs").then((r) => r.json());
+      })
+      .then((j: Job[]) => setJobs(j))
+      .catch((e) => {
+        setJobs((all) =>
+          all.map((x) => (x.id === job.id ? { ...x, error: e instanceof Error ? e.message : String(e) } : x)),
+        );
+      });
+  };
+
+  // Reveal the video's export folder in the OS file manager (the files
+  // the downloads point at). Fire and forget: a failed open is no news.
+  const openExportFolder = (videoId: string) => {
+    fetch(`/api/videos/${videoId}/open`).catch(() => {});
   };
 
   return (
@@ -644,6 +682,9 @@ export default function Page() {
               onClearRange={clearRange}
               glow={session.step === "set-times"}
               focus={session.focus}
+              clips={activeClips}
+              selectedId={selectedId}
+              onClipSelect={selectClip}
             />
             <Resizer
               dir="row"
@@ -699,6 +740,7 @@ export default function Page() {
               onSelect={selectClip}
               onDelete={deleteClip}
               onExport={() => setExportPlan(true)}
+              onExportOne={(c) => startExport([c], [])}
             />
             </div>
           </div>
@@ -709,7 +751,14 @@ export default function Page() {
         </div>
       )}
       {exportView.view === "modal" && jobs.length > 0 ? (
-        <ExportModal jobs={jobs} onDismiss={exportView.dismiss} onClear={clearFinished} onCancel={cancelOne} />
+        <ExportModal
+          jobs={jobs}
+          onDismiss={exportView.dismiss}
+          onClear={clearFinished}
+          onCancel={cancelOne}
+          onRetry={retryJob}
+          onOpenFolder={openExportFolder}
+        />
       ) : (
         <ExportPill jobs={jobs} onView={exportView.show} />
       )}

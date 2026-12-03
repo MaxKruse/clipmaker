@@ -64,7 +64,10 @@ not be lost are restated (short) in AGENTS.md.
   into the crop's own frame, where it reads axis-aligned) before the existing
   hit-test/resize math; draw/move/rot read the source frame, resize reads the
   local frame. `OptionsPanel`'s crop section shows the angle and a
-  "straighten" button when tilted.
+  "straighten" button when tilted. The aspect lock (free / 16:9 / 1:1 /
+  9:16 / 4:5 / source) constrains the draw and resize math through
+  `aspectRatio` (lib/crop.ts, unit-tested in test/crop.test.ts); the
+  `Aspect` type lives in lib/crop.ts, not in the component.
 - **Ingest banner**: the page's mount fetch of `/api/videos` carries the
   sweep's `notice` (one line, built by `ingestNotice` in lib/ingest.ts).
   The page shows it under the video loader - `text-ok` when nothing
@@ -79,8 +82,16 @@ not be lost are restated (short) in AGENTS.md.
   draw a new in/out range (live while dragging), drag the range = move
   it, drag its edge handles = resize, right-click on the range = clear
   it (back to free playback). The selection region only renders while a
-  range is live. The track shows a zoomable time window (`view` state in
-  Timeline.tsx): wheel = zoom at the mouse position (min span 10s, max
+  range is live. The video's committed clips render as thin bands on a
+  top strip of the track (one per clip, `data-tl="clip"` so the track's
+  pointer logic treats them as inert - a band press never seeks or
+  draws): clicking a band selects that clip (the usual preview jump via
+  `selectClip`), hovering shows its note + times in the native `title`.
+  Bands render AFTER the range overlay, so the selected clip's band
+  stays visible and clickable over its own live range; the selected band
+  is solid accent, the others dimmed (`bg-accent/40`). The track shows a
+  zoomable time window (`view` state in Timeline.tsx): wheel = zoom at
+  the mouse position (min span 10s, max
   span = whole video, default = whole video), shift+wheel or
   shift+drag = scroll, double-click = fit. When zoomed, a range chip
   and a `fit` button overlay the top-right corner. While a range is
@@ -118,6 +129,11 @@ not be lost are restated (short) in AGENTS.md.
   Leaving the preview also deselects the clip and clears its range
   (back to free playback). Playing, setting in/out, scrubbing, and
   switching/removing the video clear the pending return.
+- **Queue rows**: each row has an `export` button - exports just that
+  clip through the same `startExport` as the plan (one ticked clip, no
+  groups), skipping the plan entirely - and an `x` that asks the page
+  for confirmation first (`confirm`, like the video delete) before
+  removing the clip.
 - Times in the clip list and the timeline in/out chip are shown with
   milliseconds (`formatTime`); the zoom-window label and the preview
   back button use `formatShort`.
@@ -242,10 +258,16 @@ not be lost are restated (short) in AGENTS.md.
   the stage text, a per-job bar, and the finished outputs as download
   buttons (file name + size; when a job carries two outputs of the same
   kind, a `full` / `sharable` tier chip tells them apart - the
-  sharable one is the clip's sharable mp4); a `cancel` button
+  the sharable one is the clip's sharable mp4); a `cancel` button
   (queued/running rows only)
   calls `DELETE /api/jobs/[id]` and the row then settles as
-  `error: "cancelled by user"`. Footer: `clear finished` (shown only
+  `error: "cancelled by user"`; a `retry` button (failed rows, anything
+  except a user cancel) calls `POST /api/export` with the job's own clip
+  snapshot and original 1-based `nos` (a combined job re-exports its
+  parts via `nos` AND the same group via `combine`, so the combined
+  file comes back too); a per-row `folder` button (done rows with
+  outputs) calls `GET /api/videos/[id]/open` so the export folder opens
+  in the OS file manager. Footer: `clear finished` (shown only
   when settled with at least one done; clears done/error jobs and
   dismisses the view when nothing but success remains).
 - **OptionsPanel sections**: clip options are grouped into titled

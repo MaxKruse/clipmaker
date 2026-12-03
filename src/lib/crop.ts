@@ -16,6 +16,20 @@ export const MIN_CROP = 16;
  * is a transpose (a different feature). */
 export const MAX_TILT_DEG = 45;
 
+/** Aspect-ratio lock options for the crop editor. */
+export type Aspect = "free" | "16:9" | "1:1" | "9:16" | "4:5" | "source";
+
+/** The w/h ratio `a` constrains the crop to; 0 = no lock. "source" is the
+ * frame's own ratio. */
+export function aspectRatio(a: Aspect, srcW: number, srcH: number): number {
+  if (a === "free") return 0;
+  if (a === "16:9") return 16 / 9;
+  if (a === "1:1") return 1;
+  if (a === "9:16") return 9 / 16;
+  if (a === "4:5") return 4 / 5;
+  return srcW / srcH;
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** Round to the nearest even integer (yuv420p needs even dims/offsets). */
 const even = (n: number) => Math.round(n) - (Math.round(n) & 1);
