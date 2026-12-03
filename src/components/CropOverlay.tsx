@@ -1,16 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { MIN_CROP, normalizeCrop, cropCenter, type CropBox } from "@/lib/crop";
-
-export type Aspect = "free" | "16:9" | "1:1" | "source";
-
-const ratioOf = (a: Aspect, srcW: number, srcH: number): number => {
-  if (a === "free") return 0;
-  if (a === "16:9") return 16 / 9;
-  if (a === "1:1") return 1;
-  return srcW / srcH;
-};
+import { MIN_CROP, aspectRatio, normalizeCrop, cropCenter, type Aspect, type CropBox } from "@/lib/crop";
 
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 type DragKind = Handle | "move" | "draw" | "rot";
@@ -98,7 +89,7 @@ export function CropOverlay({ frame, srcW, srcH, crop, aspect, onChange }: Props
       return;
     }
 
-    const r = ratioOf(aspect, srcW, srcH);
+    const r = aspectRatio(aspect, srcW, srcH);
     let box: { x: number; y: number; w: number; h: number };
 
     if (d.kind === "draw") {

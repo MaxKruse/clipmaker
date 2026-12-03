@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_TILT_DEG, clampAngle, cropBBox, cropCenter, cropFilter, normalizeCrop } from "../src/lib/crop";
+import { MAX_TILT_DEG, aspectRatio, clampAngle, cropBBox, cropCenter, cropFilter, normalizeCrop } from "../src/lib/crop";
 
 describe("normalizeCrop", () => {
   test("keeps a valid in-bounds box untouched", () => {
@@ -201,5 +201,23 @@ describe("cropFilter", () => {
   test("tilted crop un-tilts with the opposite sign of the stored angle", () => {
     const parts = cropFilter({ x: 460, y: 180, w: 1000, h: 540, angle: -5 }).split(",");
     expect(parts[1].startsWith("rotate=0.08726")).toBe(true);
+  });
+});
+
+describe("aspectRatio", () => {
+  test("free has no constraint", () => {
+    expect(aspectRatio("free", 1920, 1080)).toBe(0);
+  });
+
+  test("fixed aspects are the ratio's w/h, independent of the source", () => {
+    expect(aspectRatio("16:9", 1280, 720)).toBeCloseTo(16 / 9);
+    expect(aspectRatio("1:1", 1920, 1080)).toBe(1);
+    expect(aspectRatio("9:16", 1920, 1080)).toBeCloseTo(9 / 16);
+    expect(aspectRatio("4:5", 1280, 720)).toBeCloseTo(4 / 5);
+  });
+
+  test("source is the frame's own ratio", () => {
+    expect(aspectRatio("source", 1280, 720)).toBeCloseTo(16 / 9);
+    expect(aspectRatio("source", 720, 1280)).toBeCloseTo(9 / 16);
   });
 });

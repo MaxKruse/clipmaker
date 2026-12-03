@@ -2,7 +2,7 @@
 
 import { useEffect, useReducer, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ClipQueue } from "@/components/ClipQueue";
-import type { Aspect } from "@/components/CropOverlay";
+import type { Aspect } from "@/lib/crop";
 import { ExportModal } from "@/components/ExportModal";
 import { ExportPlanModal } from "@/components/ExportPlanModal";
 import { ExportPill } from "@/components/ExportPill";

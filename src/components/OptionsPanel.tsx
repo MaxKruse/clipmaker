@@ -5,7 +5,7 @@ import { avifDurationLevel, avifWarningText } from "@/lib/avif";
 import { resolveSourceKbit, targetVideoKbit } from "@/lib/bitrate";
 import { formatTime, parseTime } from "@/lib/times";
 import { ANIM_FPS_OPTIONS, ANIM_MAX_EDGE_OPTIONS, ANIM_MAX_MB_OPTIONS, FORMAT_OPTIONS, MIN_CLIP_SECONDS, MP4_FPS_OPTIONS, toggleFormatIn, type ClipSpec, type Format, type VideoInfo } from "@/lib/types";
-import type { Aspect } from "./CropOverlay";
+import type { Aspect } from "@/lib/crop";
 
 function TimeInput({ value, onCommit }: { value: number; onCommit: (t: number) => void }) {
   const [txt, setTxt] = useState(formatTime(value));
@@ -300,6 +300,8 @@ export function OptionsPanel({
             <option value="free">free</option>
             <option value="16:9">16:9</option>
             <option value="1:1">1:1</option>
+            <option value="9:16">9:16 (vertical)</option>
+            <option value="4:5">4:5</option>
             <option value="source">source</option>
           </select>
           {draft.crop && (
