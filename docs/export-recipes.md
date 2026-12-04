@@ -52,7 +52,13 @@ One shared full-res intermediate mp4 is cut first at the clip's frame
 (same floored start as the MP4, crop applied, at `anim.fps`, with the
 clip's audio as aac 192k/48k - a silent source just has no audio
 stream - and the clip's fade baked into the cut when it is on, so every
-animated tier carries it) and feeds every animated tier. Each clip with
+animated tier carries it) and feeds every animated tier. Its `-vf`
+chain ends with `setpts=PTS-STARTPTS` (the pattern every builder here
+uses): a `-ss` fast seek can leave the first decoded frame off the fps
+grid (e.g. at 1/30s), and the AVIF muxer anchors BOTH the sequence and
+its loop edit list to the first frame's pts - an off-grid start makes
+it write one frame too many and a too-long elst, which glitches
+looping in edit-list-respecting viewers. Each clip with
 gif and/or avif selected produces:
 
 - **full** tier per selected format: full resolution (crop size if
@@ -69,7 +75,14 @@ gif and/or avif selected produces:
 ### GIF (full tier)
 
 Shared `palettegen` from the full-res cut (256 colors,
-`stats_mode=full`); one stage-3 encode at full size@anim.fps, no cap.
+`stats_mode=full`); one stage-3 encode at full size, no cap, at
+`gifSafeFps(anim.fps)` - GIF delays are whole centiseconds and
+ffmpeg writes `round(100/fps)` of them: when that rounds the delay
+DOWN (30fps -> 3.33cs -> 3cs) the gif plays FASTER than requested
+(33.3fps, 0.9s instead of 1.0s), so the GIF tier snaps to the nearest
+rate the format can hold (30 -> 25fps; rates ffmpeg already rounds up
+- 15, 60 - or that divide evenly - 20, 25 - pass through unchanged).
+The intermediate, AVIF and sharable tiers keep the exact `anim.fps`.
 
 ### AVIF (full tier)
 

@@ -97,6 +97,14 @@ export function buildMp4Args(s: Mp4Args): string[] {
  * sharable mp4 - video, plus the sharable's audio) carries it. Both
  * tiers are derived from it: the full-quality output directly, the
  * sharable one downscaled per rung.
+ *
+ * `setpts=PTS-STARTPTS` re-bases the fps grid to 0 (same pattern as
+ * every other builder here): a `-ss` fast seek can leave the first
+ * decoded frame off the grid (e.g. at 1/30s), and the AVIF muxer
+ * anchors BOTH the sequence and its loop edit list to the first frame's
+ * pts - an offset start makes it write one frame too many and a
+ * too-long elst, which glitches looping in edit-list-respecting
+ * viewers.
  */
 export function buildGifStage1Args(s: {
   in: string;
@@ -109,7 +117,7 @@ export function buildGifStage1Args(s: {
   fade: number;
 }): string[] {
   const fades = fadeFilters(s.dur, s.fade);
-  const vf = [cropFilter(s.crop), `fps=${s.fps}`, ...fades.v]
+  const vf = [cropFilter(s.crop), `fps=${s.fps}`, ...fades.v, "setpts=PTS-STARTPTS"]
     .filter(Boolean)
     .join(",");
   const a = [
@@ -151,6 +159,27 @@ export function buildGifStage3Args(s: {
     `fps=${s.fps},scale=${s.edge}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`,
     s.out,
   ];
+}
+
+/**
+ * The frame rate a GIF can actually hold. GIF delays are whole
+ * centiseconds and ffmpeg writes round(100/fps) of them: when
+ * 100/fps has a fraction below .5 that rounds the delay DOWN, so the
+ * gif plays FASTER than requested (30fps -> 3cs -> 33.3fps, 11% fast,
+ * 0.9s instead of 1.0s). Step the delay up to the next whole
+ * centisecond in that case - the gif then plays at 100/ceil(100/fps),
+ * never faster than asked (30 -> 25fps). Rates ffmpeg already rounds
+ * UP (15 -> 7cs) or that divide evenly (20, 25) are safe and pass
+ * through unchanged. The intermediate, AVIF and sharable tiers keep
+ * the exact anim.fps; only the GIF tier snaps.
+ */
+export function gifSafeFps(fps: number): number {
+  const cs = 100 / fps;
+  const whole = Math.round(cs);
+  if (Math.abs(cs - whole) < 1e-6) return fps; // divides evenly - exact
+  const frac = cs - Math.floor(cs);
+  if (frac >= 0.5) return fps; // ffmpeg rounds the delay UP - safe
+  return 100 / Math.ceil(cs); // would round DOWN - step up a centisecond
 }
 
 export type AvifEncoder = "libsvtav1" | "libaom-av1";

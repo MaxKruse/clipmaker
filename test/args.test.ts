@@ -8,6 +8,7 @@ import {
   buildGifPaletteArgs,
   buildGifStage1Args,
   buildGifStage3Args,
+  gifSafeFps,
   buildMp4Args,
   buildPreviewArgs,
   buildShareMp4Args,
@@ -126,26 +127,28 @@ describe("buildGifStage1Args", () => {
     ).toEqual([
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
       "-ss", "30", "-i", "vod.mp4", "-t", "10",
-      "-vf", "crop=1280:720:0:0,fps=30",
+      "-vf", "crop=1280:720:0:0,fps=30,setpts=PTS-STARTPTS",
       "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "inter.mp4",
     ]);
   });
 
-  test("no crop -> fps only", () => {
+  test("no crop -> fps + setpts only", () => {
     const args = buildGifStage1Args({ in: "a.mp4", out: "b.mp4", start: 0, dur: 5, crop: null, fps: 30, fade: 0 });
-    expect(args[args.indexOf("-vf") + 1]).toBe("fps=30");
+    expect(args[args.indexOf("-vf") + 1]).toBe("fps=30,setpts=PTS-STARTPTS");
     expect(args).not.toContain("scale");
   });
 
   test("fps flows into the -vf chain", () => {
     const args = buildGifStage1Args({ in: "a.mp4", out: "b.mp4", start: 0, dur: 5, crop: null, fps: 60, fade: 0 });
-    expect(args[args.indexOf("-vf") + 1]).toBe("fps=60");
+    expect(args[args.indexOf("-vf") + 1]).toBe("fps=60,setpts=PTS-STARTPTS");
   });
 
   test("fade on: baked into the cut, so every tier derived from it carries it", () => {
     const args = buildGifStage1Args({ in: "vod.mp4", out: "inter.mp4", start: 30, dur: 4, crop: null, fps: 30, fade: 0.5 });
-    expect(args[args.indexOf("-vf") + 1]).toBe("fps=30,fade=t=in:st=0:d=0.5,fade=t=out:st=3.5:d=0.5");
+    expect(args[args.indexOf("-vf") + 1]).toBe(
+      "fps=30,fade=t=in:st=0:d=0.5,fade=t=out:st=3.5:d=0.5,setpts=PTS-STARTPTS",
+    );
     const af = args[args.indexOf("-af") + 1];
     expect(af).toBe("afade=t=in:st=0:d=0.5,afade=t=out:st=3.5:d=0.5");
     expect(args[args.indexOf("-af") + 2]).toBe("-c:a");
@@ -175,6 +178,27 @@ describe("buildGifStage3Args", () => {
     ]);
   });
 
+});
+
+describe("gifSafeFps", () => {
+  test("30fps snaps to 25: 100/30 = 3.33cs would round DOWN to 3cs (33.3fps, 11% fast)", () => {
+    expect(gifSafeFps(30)).toBe(25);
+  });
+  test("rates that divide evenly pass through", () => {
+    expect(gifSafeFps(20)).toBe(20);
+    expect(gifSafeFps(25)).toBe(25);
+  });
+  test("rates ffmpeg already rounds UP pass through", () => {
+    expect(gifSafeFps(15)).toBe(15); // 6.67cs -> 7cs, safe
+    expect(gifSafeFps(60)).toBe(60); // 1.67cs -> 2cs, safe
+  });
+  test("the gif never plays faster than the requested fps", () => {
+    for (const fps of [15, 20, 25, 30, 60]) {
+      // the gif holds 100/round(100/gifSafeFps(fps)) - never faster than asked
+      const held = 100 / Math.round(100 / gifSafeFps(fps));
+      expect(held).toBeLessThanOrEqual(fps + 1e-9);
+    }
+  });
 });
 
 describe("buildPreviewArgs", () => {

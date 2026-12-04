@@ -9,6 +9,7 @@ import {
   buildGifPaletteArgs,
   buildGifStage1Args,
   buildGifStage3Args,
+  gifSafeFps,
   buildMp4Args,
   buildShareMp4Args,
   type Mp4Encoder,
@@ -532,7 +533,10 @@ async function encodeGif(video: VideoInfo, job: Job, inter: string, tmp: string,
   const clip = job.clip;
   const start = frameAt(clip.start, video.fps);
   const dur = clip.end - start;
-  const { fps } = clip.anim;
+  // GIF delays are whole centiseconds; at rates ffmpeg's rounding would
+  // push the wrong way (30fps -> 3cs) the gif plays faster than asked,
+  // so the GIF tier snaps to the nearest rate the format can hold.
+  const fps = gifSafeFps(clip.anim.fps);
   const { w } = animFrame(video, clip);
   const pal = path.join(tmp, "pal.png");
 
@@ -540,7 +544,7 @@ async function encodeGif(video: VideoInfo, job: Job, inter: string, tmp: string,
   job.stage = { id: "gif-palette" };
   await runTracked(job, findBin("ffmpeg"), buildGifPaletteArgs({ in: inter, out: pal }), dur);
 
-  // Full tier: full resolution at the anim fps, no size cap.
+  // Full tier: full resolution at the gif-safe fps, no size cap.
   const fullEdge = evenFloor(w);
   const full = path.join(tmp, "gif-full.gif");
   job.stage = { id: "gif-full", edge: fullEdge, fps };

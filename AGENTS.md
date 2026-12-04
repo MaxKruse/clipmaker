@@ -201,7 +201,17 @@ Full narrative and the exact argument recipes in
 - **GIF / AVIF**: one shared full-res intermediate mp4 (clip frame,
   crop, `anim.fps`, the clip's audio as aac 192k) feeds every animated
   tier; the clip's fade is baked into this cut, so every tier derived
-  from it (gif, avif, sharable mp4) carries it. A **full** tier per
+  from it (gif, avif, sharable mp4) carries it. The cut's `-vf` ends
+  with `setpts=PTS-STARTPTS` (the pattern every builder here uses): a
+  `-ss` fast seek can leave the first decoded frame off the fps grid,
+  and the AVIF muxer anchors BOTH the sequence and its loop edit list
+  to the first frame's pts - off-grid start = one frame too many + a
+  too-long elst = loop glitches in edit-list-respecting viewers. The
+  GIF tier encodes at `gifSafeFps(anim.fps)`: GIF delays are whole
+  centiseconds and 30fps (3.33cs) rounds the delay DOWN to 3cs =
+  33.3fps (11% fast, 0.9s instead of 1.0s), so the GIF snaps to the
+  nearest rate the format can hold (30 -> 25fps; 15/20/25/60 pass
+  through). AVIF and the sharable tier keep the exact `anim.fps`.
   selected format (full resolution, uncapped, export dir root) plus ONE **sharable** tier: an mp4 at `anim.maxEdge`
   (longest edge, via `sharableCap`) and `anim.fps`, crf20, the clip's
   audio copied from the intermediate (silent when Muted or the source
