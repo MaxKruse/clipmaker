@@ -114,6 +114,18 @@ export function cancelJob(id: string): boolean {
   return false;
 }
 
+/**
+ * Resolve once the job's in-flight ffmpeg child (if any) is reaped, so a
+ * caller can delete the job's files without racing the (async) kill.
+ * Queued, unknown, or already-settled jobs resolve at once; a killed
+ * child's CancelledError is swallowed here (the job's own settle path
+ * already turned it into the "cancelled by user" status).
+ */
+export function settleJob(id: string): Promise<void> {
+  const h = handles.get(id);
+  return h ? h.promise.catch(() => undefined) : Promise.resolve();
+}
+
 /** MP4 encoder choice, probed once per process (nvenc when available). */
 export const pickEncoder = once(async (): Promise<Mp4Encoder> =>
   (await nvencAvailable()) ? "h264_nvenc" : "libx264",
