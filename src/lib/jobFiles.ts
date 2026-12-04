@@ -33,7 +33,7 @@ export function saveTimestampsMirror(
   clips: Pick<ClipSpec, "start" | "end" | "note">[],
   outBase: string,
 ): void {
-  if (!videoId || videoId.includes("/") || videoId.includes("\\") || videoId.includes("..")) return;
+  if (!safeVideoId(videoId)) return;
   const dir = path.join(outBase, videoId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "timestamps.txt");
@@ -54,6 +54,16 @@ export function safeOutputName(name: string): boolean {
   if (parts.length === 1) return true;
   if (parts.length === 2) return parts[0] === "sharable" || parts[0] === "Compilations";
   return parts.length === 3 && parts[0] === "Compilations" && parts[1] === "Preview";
+}
+
+/**
+ * A video id must be a bare path segment: non-empty, no separators, no
+ * traversal. The ONE home of the rule - the open-folder route, the
+ * filmstrip cache reader, and the timestamps mirror all gate on it, so a
+ * guard added here can never be missed by the others.
+ */
+export function safeVideoId(id: string): boolean {
+  return Boolean(id) && !id.includes("/") && !id.includes("\\") && !id.includes("..");
 }
 
 /**

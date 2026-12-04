@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { NextRequest, NextResponse } from "next/server";
-import { exportDir } from "@/lib/jobFiles";
+import { exportDir, safeVideoId } from "@/lib/jobFiles";
 import { OUT_DIR, store } from "@/lib/store";
 
 /**
@@ -11,7 +11,7 @@ import { OUT_DIR, store } from "@/lib/store";
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!store.videos.has(id) || id.includes("/") || id.includes("\\") || id.includes("..")) {
+  if (!store.videos.has(id) || !safeVideoId(id)) {
     return NextResponse.json({ error: "unknown video" }, { status: 404 });
   }
   const dir = exportDir(OUT_DIR, id);

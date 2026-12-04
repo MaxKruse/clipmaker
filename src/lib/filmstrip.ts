@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { findBin, run } from "./ffmpeg";
+import { safeVideoId } from "./jobFiles";
 import type { VideoInfo } from "./types";
 
 // ---- Pure, unit-tested -------------------------------------------------
@@ -186,7 +187,7 @@ export function filmstripFrames(video: VideoInfo): FilmstripFrame[] {
 /** A cached thumbnail as bytes, or null when absent/invalid. */
 export async function readThumb(videoId: string, t: number): Promise<Buffer | null> {
   if (!Number.isFinite(t) || t < 0 || !Number.isInteger(t)) return null;
-  if (!videoId || videoId.includes("/") || videoId.includes("\\") || videoId.includes("..")) return null;
+  if (!safeVideoId(videoId)) return null;
   const dir = path.resolve(THUMBS_DIR);
   const file = path.resolve(path.join(THUMBS_DIR, videoId, `${t}.jpg`));
   if (!file.startsWith(dir + path.sep)) return null;
