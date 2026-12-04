@@ -425,7 +425,7 @@ export default function Page() {
     const v = videoRef.current;
     if (session.returnTo !== null && v) v.currentTime = session.returnTo;
     dispatch({ type: "leave-preview" });
-    if (active) setDraft(freshDraft(active, defaults));
+    if (active) setDraft(freshDraft(active, defaultsRef.current));
   };
 
   // A click on inert background leaves the preview the same way as
