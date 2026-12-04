@@ -46,82 +46,17 @@ browser only handles UI, preview frames, and download links.
 
 ## Architecture
 
-The code is layered so that everything testable is pure:
+The code is layered so that everything testable is pure.
 
-```
-src/lib/times.ts    time parsing/formatting + frameAt + formatClipTime + clip focus window
-src/lib/bitrate.ts  source-kbit detection + fps-scaled target kbit + resolveOutKbit
-src/lib/ladder.ts   ping-pong quality rung ladder (edge x fps, deduped) +
-                    emergency rung + sharableCap (maxEdge vs the full tier's
-                    longest edge, and the scale axis) - the sharable mp4's
-                    size ladder
-src/lib/names.ts    safe output file names: clipN[-note].mp4|gif|avif,
-                    the compilation names
-                    (combinedBase - the note sanitized like clip names plus a
-                    collision-safe -x<hash> of the raw note whenever sanitizing
-                    changed it; combinedFileName <note>-combined.mp4,
-                    previewFileName <note>-Preview.mp4) + RFC 6266 disposition
-src/lib/vodDate.ts  broadcast date in a VOD file name -> dated video id
-                    (<date>_<random> via newVideoId) + dateFromVideoId
-src/lib/crop.ts     CropBox model (x,y,w,h + rotation angle), clampAngle,
-                    cropCenter, cropBBox, normalizeCrop (even, clamped,
-                    >=16px; a tilted crop shrinks so its EVENED bounding box
-                    fits the frame, re-centered via parity-safe placement),
-                    cropFilter (the straighten recipe)
-src/lib/clipsTxt.ts parse Clips .txt notes (time ranges + # sections) + the
-                    inverse timestampsForVideo serializer (round trip pinned)
-src/lib/clips.ts    client-side sanitizers: toClip (untrusted clip -> ClipSpec)
-                    and toDefaults (untrusted defaults -> ClipDefaults)
-src/lib/combine.ts  same-name grouping (groupCombine), combo math (duration,
-                    0.5s fades, target size) for the combined export, plus the
-                    preview-tier ladder (comboShareRungs: the full tier's own
-                    longest edge first, then the fixed 1080/768/512/256,
-                    even-floored; COMBO_SHARE_FPS/CRF/MAX_MB) and the
-                    middle-section rule (comboShareSections)
-src/lib/args.ts     ffmpeg argument builders (mp4/gif/avif stages/preview,
-                    combo cut, preview section cut, preview re-encode, concat)
-src/lib/jobs.ts     client-side only (MUST stay pure - see gotchas): export
-                    list display order (newest batch first, clip order within),
-                    tier resolution (resolveTier), download-link lookup
-src/lib/jobFiles.ts server-only (node:): exportDir/outputPath (the ONE home of
-                    the dated export-dir rule) + saveTimestampsMirror +
-                    outputsGone + safeOutputName (only a bare name, sharable/,
-                    Compilations/, or Compilations/Preview/ may reach the out
-                    dir - loadJobs drops rows carrying anything else)
-src/lib/stages.ts   structured export job stages (JobStage) + stageText
-src/lib/exportView.ts / clipSession.ts   the two UI state machines
-src/lib/layout.ts   resizable work-area layout (WorkLayout, LAYOUT_LIMITS,
-                    clamp, load/save with injected IO)
-src/lib/avif.ts     avifDurationLevel (length-based AVIF encode warning)
-src/lib/range.ts    HTTP byte-range parsing (parseRangeHeader)
-src/lib/types.ts    VideoInfo, ClipSpec, ClipDefaults, Job, MIN_CLIP_SECONDS
-                    + defaultClip / defaultClipDefaults / toggleFormatIn /
-                    defaultsSummary
-src/lib/human.ts    human sizes ("4.7 MB")
-src/lib/dialogStack.ts last-opened-dialog-wins Esc stack
-      -- everything above is pure and unit-tested (test/*.test.ts) --
-src/lib/filmstrip.ts filmstrip sampling plan (pure) + server-only single-flight
-                    thumbs/ generation pool + removeThumbsForVideo +
-                    removeOrphanedThumbs
-src/lib/ffmpeg.ts   ffmpeg/ffprobe discovery + spawn wrappers,
-                    probeVideo/ProbeResult, progress, encoder probes (nvenc,
-                    avif; one-shot via once()), and the cancel registry
-                    (runTracked + killProcessTree) that lets the runner
-                    interrupt a job mid-encode
-src/lib/ingest.ts   ingest-folder sweep: pure helpers + the single-flight
-                    sweepIngest (server-only - the page must never import it)
-src/lib/store.ts    disk-backed session store (.data/) + dir constants;
-                    self-heals stale rows on load (rewrites the JSON files)
-src/lib/runner.ts   bounded export job pool (CLIPMAKER_CONCURRENCY, default 2;
-                    the only ffmpeg caller) + cancelJob + runCombined (the
-                    compilation pipeline: Compilations/ + Compilations/Preview/)
-src/app/api/**      thin route handlers over store/runner
-src/components/**   UI, all "use client"; useExportView.ts wraps the
-                    exportView reducer; Dialog.tsx is the shared modal chrome;
-                    SettingsModal.tsx is the new-clip defaults page
-src/app/page.tsx    page state owner (videos, clips, draft, jobs polling);
-                    the export view and clip session run as explicit machines
-```
+The layout, one line each - the per-file detail is in the docs above and
+the easy-to-get-wrong facts are the invariants and gotchas below (every
+sole-home rule - the export-dir path, the runner as the only ffmpeg
+caller, `jobs.ts` purity - is stated there, not here): `src/lib/*.ts` is
+one pure module per concern (the testable logic, unit-tested in
+`test/*.test.ts`; the server-only ones say so in the gotchas),
+`src/app/api/**` is thin routes over store/runner, `src/components/**`
+is presentational "use client" UI, and `src/app/page.tsx` owns the page
+state.
 
 Key invariants:
 
@@ -443,7 +378,7 @@ The full per-component tour lives in **docs/ui-conventions.md**
 
 ## Verification
 
-- `bun test` - 313 unit tests over the pure libs (times, bitrate,
+- `bun test` - 318 unit tests over the pure libs (times, bitrate,
   avif, ladder, names, vodDate, crop, combine, args, clipsTxt, clips,
   types, jobs, stages, exportView, clipSession, layout, filmstrip,
   dialogStack, ingest, range, jobFiles, ffmpeg's once).
