@@ -81,15 +81,23 @@ class Store {
     } catch {
       return;
     }
-    let kept = 0;
+    let dropped = 0;
     let mutated = false;
     for (const j of raw) {
-      kept++;
-      if (!j || !j.id) continue;
+      if (!j || !j.id) {
+        dropped++;
+        continue;
+      }
       // A job whose video is gone has nothing to download, and an output
       // name that escapes the out dir must never reach the download route.
-      if (!this.videos.has(j.videoId)) continue;
-      if (j.outputs?.some((o) => !safeOutputName(o.name))) continue;
+      if (!this.videos.has(j.videoId)) {
+        dropped++;
+        continue;
+      }
+      if (j.outputs?.some((o) => !safeOutputName(o.name))) {
+        dropped++;
+        continue;
+      }
       if (j.status === "running" || j.status === "queued") {
         j.status = "error";
         j.stage = null;
@@ -101,11 +109,14 @@ class Store {
       if (typeof j.stage === "string") j.stage = null;
       // A done job whose files were deleted (out/ cleaned by hand) would
       // only offer broken downloads - drop the row.
-      if (outputsGone(j, OUT_DIR, fs.existsSync)) continue;
+      if (outputsGone(j, OUT_DIR, fs.existsSync)) {
+        dropped++;
+        continue;
+      }
       this.jobs.set(j.id, j);
     }
     // Rewrite so dropped rows and status migrations don't linger on disk.
-    if (kept < raw.length || mutated) this.saveJobs();
+    if (dropped > 0 || mutated) this.saveJobs();
   }
 
   addVideo(v: VideoInfo) {
