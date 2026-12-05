@@ -39,15 +39,18 @@ import {
   buildLadder,
   emergencyRung,
   evenFloor,
+  longAxis,
   sharableCap,
   type LongAxis,
   type Rung,
 } from "./ladder";
+import { appendWarning } from "./jobs";
 import { clipFileName, combinedFileName, previewFileName } from "./names";
 import { exportDir, saveTimestampsMirror } from "./jobFiles";
 import { OUT_DIR, store, TMP_DIR } from "./store";
+import type { JobStage } from "./stages";
 import { frameAt } from "./times";
-import type { Job, VideoInfo } from "./types";
+import { CANCELLED_ERROR, type Job, type VideoInfo } from "./types";
 
 // Bounded pool: up to CONCURRENCY exports run at once. NVENC handles
 // several concurrent GPU encodes, and on a CPU-only box parallel jobs
@@ -74,6 +77,9 @@ const encodeTimeout = (sec: number) => Math.max(60_000, Math.ceil(sec * 120_000)
  * full-tier check (which retries) and the sharable check (which warns).
  */
 const DURATION_TOLERANCE_FRAMES = 1.5;
+
+/** Bytes in a megabyte - the size-cap conversions in one place. */
+const MB = 1024 * 1024;
 
 /**
  * Run a tracked encode: registers the job's kill handle (so cancelJob can
@@ -102,7 +108,7 @@ export function cancelJob(id: string): boolean {
     const job = queue.splice(qi, 1)[0];
     job.status = "error";
     job.stage = null;
-    job.error = "cancelled by user";
+    job.error = CANCELLED_ERROR;
     store.updateJob(job);
     return true;
   }
@@ -156,6 +162,10 @@ async function startJob(job: Job) {
     job.stage = { id: "starting" };
     store.updateJob(job);
     await runJob(job);
+    // A cancel that landed after the last stage but before this settle
+    // still counts: the job settles as cancelled, not done (any stage
+    // that completed keeps its outputs on the row).
+    if (cancelled.has(job.id)) throw new CancelledError();
     // A finished export re-establishes the video's timestamps.txt mirror:
     // the user may have deleted the export folder (or just the file), and
     // re-exporting is the cue that the mirror belongs there again.
@@ -170,7 +180,7 @@ async function startJob(job: Job) {
     job.status = "error";
     job.error =
       cancelled.has(job.id) || e instanceof CancelledError
-        ? "cancelled by user"
+        ? CANCELLED_ERROR
         : e instanceof Error
           ? e.message
           : String(e);
@@ -319,7 +329,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
   job.stage = { id: "mp4-encode", encoder, kbit, fps };
   await concat();
   const warn = await checkDurationOrRetry(outPath, total, fps, job, concat);
-  if (warn) job.warning = warn;
+  if (warn) appendWarning(job, warn);
   job.outputs.push({ kind: "mp4", name: `Compilations/${outName}`, size: fs.statSync(outPath).size, tier: "full" });
 
   // Preview tier: ONE file per group - every part contributes its middle
@@ -376,7 +386,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
     });
   } else {
     const msg = `${shareCapWarning(rungs)} - no preview written; shorten the clips or raise the cap`;
-    job.warning = job.warning ? `${job.warning} · ${msg}` : msg;
+    appendWarning(job, msg);
   }
   store.updateJob(job);
 }
@@ -403,32 +413,24 @@ async function comboShareRung(
   target: { w: number; h: number },
   rungs: number[],
 ): Promise<{ file: string; rung: number } | null> {
-  const maxBytes = COMBO_SHARE_MAX_MB * 1024 * 1024;
-  const axis: LongAxis = target.w >= target.h ? "w" : "h";
-  for (let i = 0; i < rungs.length; i++) {
-    throwIfCancelled(job);
-    const edge = rungs[i];
-    const f = path.join(tmp, `share-${edge}.mp4`);
-    job.stage = { id: "mp4-share-rung", edge, fps: COMBO_SHARE_FPS, index: i + 1, total: rungs.length };
-    await runTracked(
-      job,
-      findBin("ffmpeg"),
-      buildComboShareArgs({
-        list,
-        out: f,
-        fps: COMBO_SHARE_FPS,
-        edge,
-        axis,
-        encoder,
-        crf: COMBO_SHARE_CRF,
-        audio,
-      }),
-      dur,
-    );
-    if (fs.statSync(f).size <= maxBytes) return { file: f, rung: edge };
-    fs.rmSync(f, { force: true });
-  }
-  return null;
+  const maxBytes = COMBO_SHARE_MAX_MB * MB;
+  const axis = longAxis(target.w, target.h);
+  const ladder: Rung[] = rungs.map((edge) => ({ edge, fps: COMBO_SHARE_FPS }));
+  const hit = await walkRungs(
+    job,
+    ladder,
+    maxBytes,
+    (r) => path.join(tmp, `share-${r.edge}.mp4`),
+    (r, index, total) => ({ id: "mp4-share-rung", edge: r.edge, fps: r.fps, index, total }),
+    (r, f) =>
+      runTracked(
+        job,
+        findBin("ffmpeg"),
+        buildComboShareArgs({ list, out: f, fps: r.fps, edge: r.edge, axis, encoder, crf: COMBO_SHARE_CRF, audio }),
+        dur,
+      ),
+  );
+  return hit ? { file: hit.file, rung: hit.rung.edge } : null;
 }
 
 /** A concat-demuxer list file pointing at the given segments. */
@@ -436,6 +438,34 @@ function writeConcatList(tmp: string, name: string, segs: string[]): string {
   const list = path.join(tmp, name);
   fs.writeFileSync(list, segs.map((s) => `file '${s.replaceAll("'", "'\\''")}'`).join("\n") + "\n");
   return list;
+}
+
+/**
+ * Walk quality rungs top-down: encode each into its own file and return
+ * the first that lands under the byte cap (an over-cap file is removed
+ * as the walk goes). Returns null when every rung exceeds the cap - the
+ * caller decides what that means (the sharable mp4 falls back to an
+ * emergency rung or fails; the combined preview warns, its full file is
+ * already on disk).
+ */
+async function walkRungs(
+  job: Job,
+  rungs: Rung[],
+  maxBytes: number,
+  fileFor: (rung: Rung) => string,
+  stageFor: (rung: Rung, index: number, total: number) => JobStage,
+  encode: (rung: Rung, file: string) => Promise<void>,
+): Promise<{ file: string; rung: Rung } | null> {
+  for (let i = 0; i < rungs.length; i++) {
+    throwIfCancelled(job);
+    const rung = rungs[i];
+    const f = fileFor(rung);
+    job.stage = stageFor(rung, i + 1, rungs.length);
+    await encode(rung, f);
+    if (fs.statSync(f).size <= maxBytes) return { file: f, rung };
+    fs.rmSync(f, { force: true });
+  }
+  return null;
 }
 
 async function encodeMp4(video: VideoInfo, job: Job, outDir: string) {
@@ -467,7 +497,7 @@ async function encodeMp4(video: VideoInfo, job: Job, outDir: string) {
   const warn = await checkDurationOrRetry(outPath, dur, clip.fps, job, () =>
     runTracked(job, findBin("ffmpeg"), args(), dur),
   );
-  if (warn) job.warning = warn;
+  if (warn) appendWarning(job, warn);
   job.outputs.push({ kind: "mp4", name: outName, size: fs.statSync(outPath).size });
   store.updateJob(job);
 }
@@ -482,7 +512,7 @@ async function checkSharableDuration(
 ): Promise<void> {
   const { container } = await streamDurations(file);
   if (Math.abs(container - dur) > DURATION_TOLERANCE_FRAMES / fps) {
-    job.warning = `sharable duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`;
+    appendWarning(job, `sharable duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`);
   }
 }
 
@@ -561,8 +591,10 @@ async function encodeGif(video: VideoInfo, job: Job, inter: string, tmp: string,
   store.updateJob(job);
 }
 
-/** CRF of the sharable mp4 (quality-based, so a smaller rung is a smaller file). */
-const SHARE_MP4_CRF = 20;
+/** CRF of the sharable mp4 (quality-based, so a smaller rung is a smaller file).
+ * One home for the value: combine.ts's COMBO_SHARE_CRF - the same quality
+ * knob for the combined preview tier. */
+const SHARE_MP4_CRF = COMBO_SHARE_CRF;
 
 /**
  * Sharable tier: ONE mp4 per clip with the clip's audio - Twitter does
@@ -600,22 +632,23 @@ async function shareMp4Rung(
   job: Job, inter: string, maxEdge: number, maxMB: number, fps: number,
   encoder: Mp4Encoder, audio: boolean, dur: number, tmp: string, axis: LongAxis,
 ): Promise<{ file: string; rung: Rung }> {
-  const maxBytes = maxMB * 1024 * 1024;
+  const maxBytes = maxMB * MB;
   const ladder = buildLadder(maxEdge, fps);
-  for (let i = 0; i < ladder.length; i++) {
-    throwIfCancelled(job);
-    const rung = ladder[i];
-    const f = path.join(tmp, `share-${rung.edge}-${rung.fps}.mp4`);
-    job.stage = { id: "share-rung", edge: rung.edge, fps: rung.fps, index: i + 1, total: ladder.length };
-    await runTracked(
-      job,
-      findBin("ffmpeg"),
-      buildShareMp4Args({ in: inter, out: f, fps: rung.fps, edge: rung.edge, axis, encoder, crf: SHARE_MP4_CRF, audio }),
-      dur,
-    );
-    if (fs.statSync(f).size <= maxBytes) return { file: f, rung };
-    fs.rmSync(f, { force: true });
-  }
+  const hit = await walkRungs(
+    job,
+    ladder,
+    maxBytes,
+    (r) => path.join(tmp, `share-${r.edge}-${r.fps}.mp4`),
+    (r, index, total) => ({ id: "share-rung", edge: r.edge, fps: r.fps, index, total }),
+    (r, f) =>
+      runTracked(
+        job,
+        findBin("ffmpeg"),
+        buildShareMp4Args({ in: inter, out: f, fps: r.fps, edge: r.edge, axis, encoder, crf: SHARE_MP4_CRF, audio }),
+        dur,
+      ),
+  );
+  if (hit) return hit;
   const e = emergencyRung(maxEdge, fps);
   const f = path.join(tmp, "share-emergency.mp4");
   job.stage = { id: "share-emergency", edge: e.edge, fps: e.fps };
