@@ -105,12 +105,16 @@ describe("clipSessionReducer", () => {
     expect(r.clipId).toBe("c1");
   });
 
-  test("deselect (deleting the last previewed clip) keeps the return", () => {
+  test("deselect (deleting the last previewed clip) ends the session entirely", () => {
+    // A pending return with no clip to return from is a dead "back"
+    // button: leavePreview early-returns on clipId === null, so keeping
+    // returnTo here would render a button that never restores. Deselect
+    // resets the whole session, like leave-preview does.
     const r = clipSessionReducer(
       s({ clipId: "c1", returnTo: 4, focus: { start: 1, end: 2 }, hasRange: true, step: "set-times" }),
       { type: "deselect" },
     );
-    expect(r).toEqual({ clipId: null, returnTo: 4, focus: null, hasRange: false, step: "idle" });
+    expect(r).toEqual(initialClipSession);
   });
 
   test("leaving the preview resets the whole session", () => {

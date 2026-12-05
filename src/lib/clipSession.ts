@@ -73,9 +73,11 @@ export function clipSessionReducer(s: ClipSession, e: ClipSessionEvent): ClipSes
         step: s.hasRange ? "crop" : "set-times",
       };
     case "deselect":
-      // Deleting the previewed clip when none remains: end the
-      // preview, but keep the return position (it is still pending).
-      return { ...s, clipId: null, focus: null, hasRange: false, step: "idle" };
+      // Deleting the previewed clip when none remains: end the preview
+      // entirely. A pending return with no clip to return from is a dead
+      // "back" button (leavePreview early-returns on clipId === null),
+      // so it is cleared together with everything else.
+      return initialClipSession;
     case "cancel-return":
       return s.returnTo === null ? s : { ...s, returnTo: null };
     case "set-range":
