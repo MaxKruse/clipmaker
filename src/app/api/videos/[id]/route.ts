@@ -23,12 +23,23 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     }
   }
   await Promise.all(settling);
-  store.removeVideo(id);
-  store.removeJobsForVideo(id);
   // The video's per-id runtime dirs go with it: its export files (which
-  // can be several GB) and its filmstrip cache. The uploads dir is
-  // already handled by removeVideo for uploaded sources.
-  fs.rmSync(path.join(OUT_DIR, id), { recursive: true, force: true });
-  removeThumbsForVideo(id);
+  // can be several GB) and its filmstrip cache. The uploads dir is handled
+  // by removeVideo for uploaded sources. A duration-check ffprobe can still
+  // hold an export file open for a moment after the encodes are killed
+  // (Windows: EBUSY/EPERM on remove) - when a dir does not go, KEEP the
+  // session (the user retries once the probe releases the file) instead of
+  // half-deleting: the store rows go only after the dirs are gone.
+  try {
+    fs.rmSync(path.join(OUT_DIR, id), { recursive: true, force: true });
+    removeThumbsForVideo(id);
+    store.removeVideo(id);
+    store.removeJobsForVideo(id);
+  } catch (e) {
+    return NextResponse.json(
+      { error: `the video's files are still in use, retry in a moment: ${e instanceof Error ? e.message : String(e)}` },
+      { status: 500 },
+    );
+  }
   return NextResponse.json({ ok: true });
 }
