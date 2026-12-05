@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { toClip } from "@/lib/clips";
 import { combineKey, groupCombine } from "@/lib/combine";
+import { resolveClipNo } from "@/lib/jobs";
 import { enqueue } from "@/lib/runner";
 import { store } from "@/lib/store";
 import { newId, type ClipSpec, type Job } from "@/lib/types";
@@ -34,13 +35,12 @@ export async function POST(req: NextRequest) {
       }
     }
     // The 1-based queue positions of the ticked clips (sent by the client);
-    // anything that is not a valid position falls back to the subset index.
+    // anything invalid falls back to the clip's position in the video's
+    // stored clip list (what a combined-job retry gets back), then to the
+    // subset index.
     const nos = Array.isArray(body.nos) ? body.nos : null;
-    const clipNoFor = (i: number): number => {
-      const n = nos?.[i];
-      return typeof n === "number" && Number.isInteger(n) && n >= 1 ? n : i + 1;
-    };
-
+    const saved = store.getClips(v.id);
+    const clipNoFor = (i: number): number => resolveClipNo(i, nos, clips[i], saved);
 
     // One timestamp per request: a batch stays tied together so the
     // export list renders it in clip order (stable sort on ties).
@@ -54,7 +54,6 @@ export async function POST(req: NextRequest) {
       const job: Job = {
         id: newId(),
         videoId: v.id,
-        videoName: v.name,
         clip: clips[i],
         clipNo: clipNoFor(i),
         status: "queued" as const,
@@ -84,7 +83,6 @@ export async function POST(req: NextRequest) {
       const job: Job = {
         id: newId(),
         videoId: v.id,
-        videoName: v.name,
         // A combined job produces the single mp4 compilation file, so its
         // representative clip (display + naming) is mp4-only.
         clip: { ...first, formats: ["mp4"] },

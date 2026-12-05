@@ -8,7 +8,6 @@ import { defaultClip, type Job, type JobOutput } from "../src/lib/types";
 const job = (id: string, clipNo: number, createdAt: number): Job => ({
   id,
   videoId: "v1",
-  videoName: "v1.mp4",
   clip: { ...defaultClip(), id: "c-" + id },
   clipNo,
   status: "queued",
