@@ -1,8 +1,8 @@
 # UI conventions
 
 The frontend tour of `src/app/page.tsx` and `src/components/`. Read this
-when touching the page state or a component; the sharp rules that must
-not be lost are restated (short) in AGENTS.md.
+in full when touching the page state or a component: it is the single
+home of the frontend conventions (AGENTS.md carries only a pointer).
 
 - `page.tsx` owns all state; components are presentational. Two machines
   are explicit reducers in lib/ (pure, unit-tested): the **export view**
@@ -18,8 +18,9 @@ not be lost are restated (short) in AGENTS.md.
   inputs, adding a clip, or selecting one. Playback loops the range only
   while one is live.
 - **Add-clip flow** (guided; `step` in the clip session:
-  `"idle" | "set-times" | "crop"`): "Add clip" is always enabled and
-  glows (`.attn`) while no clip is selected. It creates the clip
+  `"idle" | "set-times" | "crop"`): "Add clip" is always enabled
+  (except while an export POST is in flight) and glows (`.attn`) while
+  no clip is selected. It creates the clip
   immediately - at the live range if there is one, otherwise a 5s window
   at the playhead - and selects it. `set-times` glows the Timeline with
   a hint chip; `crop` glows the Stage. `updateDraft` advances the flow:
@@ -70,10 +71,10 @@ not be lost are restated (short) in AGENTS.md.
   `Aspect` type lives in lib/crop.ts, not in the component.
 - **Ingest banner**: the page's mount fetch of `/api/videos` carries the
   sweep's `notice` (one line, built by `ingestNotice` in lib/ingest.ts).
-  The page shows it under the video loader - `text-ok` when nothing
-  failed, `text-danger` when any file was rejected - and makes a
-  freshly ingested video the active one (the last one when several
-  arrived).
+  The page shows it in the top bar next to the video button (`text-ok`
+  when nothing failed, `text-danger` when any file was rejected) and
+  makes a freshly ingested video the active one (the last one when
+  several arrived).
 - The Stage has a secondary scrub bar under the video (above the
   transport row): click/drag seeks across the full duration and shows
   the live in/out band. Stage's `inPoint`/`outPoint` props are
@@ -128,7 +129,10 @@ not be lost are restated (short) in AGENTS.md.
   captures Esc first), or the back button in the Stage transport row.
   Leaving the preview also deselects the clip and clears its range
   (back to free playback). Playing, setting in/out, scrubbing, and
-  switching/removing the video clear the pending return.
+  switching/removing the video clear the pending return. Deleting the
+  previewed clip when none remains ends the preview entirely and the
+  pending return goes with it (a return with no clip to return from
+  would render a dead "back" button).
 - **Queue rows**: each row has an `export` button - exports just that
   clip through the same `startExport` as the plan (one ticked clip, no
   groups), skipping the plan entirely - and an `x` that asks the page
@@ -143,10 +147,12 @@ not be lost are restated (short) in AGENTS.md.
   gate: it keeps the clip list from showing the previous video's clips
   on a switch and keeps the save effect from writing a record that has
   not been loaded yet (the initial empty one). The load for a video is
-  GATED ON THE PENDING SAVE FLUSH for the same video (`flushPendingSave`
-  returns its promise): an A -> B -> A switch within the debounce
-  window would otherwise reload the pre-edit list and the debounce
-  re-save it over the edit.
+  gated on ITS saves: a pending payload is flushed and any flush
+  already in flight is awaited (`inflightSaves`, tracked per video id)
+  before the reload - an A -> B -> A switch within the debounce window
+  would otherwise reload the pre-edit list and the debounce re-save it
+  over the edit. A failed load retries with exponential backoff, so
+  the gate never sticks after one transient fetch failure.
 - Layout: below `xl` the page scrolls (root `min-h-screen`). At `xl`
   and up the app is **viewport-fitted** (root `xl:h-screen`): the work
   area is a **resizable grid** (see the next bullet) that fills the
@@ -220,7 +226,7 @@ not be lost are restated (short) in AGENTS.md.
   is dimmed at opacity-50); the time + chips share one wrappable group
   (min-w-0, `wrap`) so long timestamps with all three formats never
   overflow the card. Right pane "compilations": ALWAYS visible - one
-  REAL checkbox card per multi-clip same-name group (note, part count +
+  checkbox card per multi-clip same-name group (note, part count +
   duration via `comboDuration` + `videoFps`, mp4 chip, "parts export
   individually too · 0.5s fade per part" hint). Combined files are
   ADDITIONS to the parts, never replacements: a ticked group exports ONE
@@ -262,11 +268,13 @@ not be lost are restated (short) in AGENTS.md.
   (queued/running rows only)
   calls `DELETE /api/jobs/[id]` and the row then settles as
   `error: "cancelled by user"`; a `retry` button (failed rows, anything
-  except a user cancel) calls `POST /api/export` with the job's own clip
-  snapshot and original 1-based `nos` (a combined job re-exports its
-  parts via `nos` AND the same group via `combine`, so the combined
-  file comes back too); a per-row `folder` button (done rows with
-  outputs) calls `GET /api/videos/[id]/open` so the export folder opens
+  except a user cancel) calls `POST /api/export` with the job's own
+  clip snapshot - a single-clip job re-sends its original 1-based
+  `nos`; a combined job re-exports its parts (the route resolves their
+  queue positions from the video's stored clip list) AND the same
+  group via `combine`, so the combined file comes back too; a per-row
+  `open folder` button (rows with outputs, done or not) calls
+  `GET /api/videos/[id]/open` so the export folder opens
   in the OS file manager. Footer: `clear finished` (shown only
   when settled with at least one done; clears done/error jobs and
   dismisses the view when nothing but success remains).

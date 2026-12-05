@@ -14,8 +14,9 @@ rotation `angle` (degrees) about its center.
 - Axis-aligned (`angle=0`): plain `crop=w:h:x:y`.
 - Tilted (`angle!=0`): the crop is straightened, not exported tilted. Three
   stages: crop the crop's axis-aligned bounding box, `rotate` it about the
-  crop center (the bbox center) by `-angle` (`c=black`, `ow`/`oh` set to the
-  bbox so the content is preserved, not clipped), then crop the centered
+  crop center (the bbox center) by `-angle` (`c=black`, `ow`/`oh` set to
+  the evened bbox - at least the crop's own `w`/`h`, so a thin crop at a
+  large tilt is not clipped), then crop the centered
   `w x h`. The output is the crop's content at 0 degrees, sized `w x h`, with
   no black corners. `normalizeCrop` re-centers/shrinks a tilted crop so its
   EVENED bounding box stays inside the frame before this runs (the chain crops
@@ -53,8 +54,9 @@ One shared full-res intermediate mp4 is cut first at the clip's frame
 clip's audio as aac 192k/48k - a silent source just has no audio
 stream - and the clip's fade baked into the cut when it is on, so every
 animated tier carries it) and feeds every animated tier. Its `-vf`
-chain ends with `setpts=PTS-STARTPTS` (the pattern every builder here
-uses): a `-ss` fast seek can leave the first decoded frame off the fps
+chain ends with `setpts=PTS-STARTPTS` (the pattern every builder that
+re-times from a seeked source uses): a `-ss` fast seek can leave the
+first decoded frame off the fps
 grid (e.g. at 1/30s), and the AVIF muxer anchors BOTH the sequence and
 its loop edit list to the first frame's pts - an off-grid start makes
 it write one frame too many and a too-long elst, which glitches
@@ -82,7 +84,8 @@ DOWN (30fps -> 3.33cs -> 3cs) the gif plays FASTER than requested
 (33.3fps, 0.9s instead of 1.0s), so the GIF tier snaps to the nearest
 rate the format can hold (30 -> 25fps; rates ffmpeg already rounds up
 - 15, 60 - or that divide evenly - 20, 25 - pass through unchanged).
-The intermediate, AVIF and sharable tiers keep the exact `anim.fps`.
+The intermediate and AVIF tiers keep the exact `anim.fps`; the sharable
+ladder steps fps down (x5/6) on lower rungs (its top rung uses it).
 
 ### AVIF (full tier)
 
