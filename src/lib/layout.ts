@@ -7,6 +7,8 @@
 // load/save helpers here keep storage access (localStorage) in the page;
 // the tests exercise them with injected read/write functions.
 
+import { clamp } from "./math";
+
 export interface WorkLayout {
   /** Right column (options + clip queue) width in px. */
   right: number;
@@ -34,8 +36,6 @@ export const LAYOUT_LIMITS = {
 } as const;
 
 export type SeamKey = "right" | "stage" | "strip" | "options";
-
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Clamp every field into its limits (null heights stay null). */
 export function clampLayout(l: WorkLayout): WorkLayout {
