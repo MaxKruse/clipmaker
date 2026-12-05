@@ -7,6 +7,27 @@ function fmt(n: number): string {
 
 export type Mp4Encoder = "h264_nvenc" | "libx264";
 
+/**
+ * The common preamble every encode builder starts with. `-progress pipe:1`
+ * is parsed by runProgress ONLY (`run` ignores progress output); every
+ * builder in this module feeds runProgress, so all of them carry the flag.
+ */
+const PREAMBLE = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1"];
+
+/** The AAC encode block at a given bitrate (48kHz throughout). */
+function aacArgs(kbit: string): string[] {
+  return ["-c:a", "aac", "-b:a", kbit, "-ar", "48000"];
+}
+
+/**
+ * The fast intermediate encode for segment/section cuts: frame-accurate
+ * pieces the concat demuxer can stitch without drift.
+ */
+const INTERMEDIATE_ENCODE = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p"];
+
+/** Mux an mp4 for progressive download. */
+const FASTSTART = ["-movflags", "+faststart"];
+
 export interface Mp4Args {
   in: string;
   out: string;
@@ -62,6 +83,30 @@ function mp4VideoEncoderArgs(encoder: Mp4Encoder, kbit: number): string[] {
 }
 
 /**
+ * Quality-based rung encode, shared by the sharable mp4 and the combined
+ * preview tier (one home, so the two cannot drift): x264 crf, or nvenc
+ * constqp - this nvenc build has no crf rc value, and the -cq there is
+ * the constant QP, the same quality knob as x264's crf.
+ */
+function crfEncodeArgs(encoder: Mp4Encoder, crf: number): string[] {
+  if (encoder === "h264_nvenc") {
+    return [
+      "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "constqp",
+      "-cq", String(crf), "-profile:v", "high",
+    ];
+  }
+  return ["-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-profile:v", "high"];
+}
+
+/**
+ * Scale a ladder rung's edge on the frame's long axis (`axis`). Callers
+ * cap the edge first (sharableCap), so a rung never upscales.
+ */
+function rungScaleArgs(axis: "w" | "h", edge: number): string {
+  return axis === "h" ? `scale=-2:${edge}:flags=lanczos` : `scale=${edge}:-2:flags=lanczos`;
+}
+
+/**
  * Frame-accurate mp4 cut: everything re-encoded, audio padded with apad,
  * output -t does the final cut. Never stream-copied (the "empty tail" bug).
  */
@@ -71,7 +116,7 @@ export function buildMp4Args(s: Mp4Args): string[] {
     .filter(Boolean)
     .join(",");
   const a = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-ss", fmt(s.start), "-i", s.in,
     "-vf", vf,
   ];
@@ -80,12 +125,12 @@ export function buildMp4Args(s: Mp4Args): string[] {
     a.push(
       "-af",
       `asetpts=PTS-STARTPTS,apad${fades.a.length ? "," + fades.a.join(",") : ""}`,
-      "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+      ...aacArgs("192k"),
     );
   } else {
     a.push("-an");
   }
-  a.push("-t", fmt(s.dur), "-movflags", "+faststart", s.out);
+  a.push("-t", fmt(s.dur), ...FASTSTART, s.out);
   return a;
 }
 
@@ -98,12 +143,12 @@ export function buildMp4Args(s: Mp4Args): string[] {
  * tiers are derived from it: the full-quality output directly, the
  * sharable one downscaled per rung.
  *
- * `setpts=PTS-STARTPTS` re-bases the fps grid to 0 (same pattern as
- * every other builder here): a `-ss` fast seek can leave the first
- * decoded frame off the grid (e.g. at 1/30s), and the AVIF muxer
- * anchors BOTH the sequence and its loop edit list to the first frame's
- * pts - an offset start makes it write one frame too many and a
- * too-long elst, which glitches looping in edit-list-respecting
+ * `setpts=PTS-STARTPTS` re-bases the fps grid to 0 (the pattern every
+ * builder that re-times from a seeked source uses): a `-ss` fast seek can
+ * leave the first decoded frame off the grid (e.g. at 1/30s), and the
+ * AVIF muxer anchors BOTH the sequence and its loop edit list to the
+ * first frame's pts - an offset start makes it write one frame too many
+ * and a too-long elst, which glitches looping in edit-list-respecting
  * viewers.
  */
 export function buildGifStage1Args(s: {
@@ -121,20 +166,20 @@ export function buildGifStage1Args(s: {
     .filter(Boolean)
     .join(",");
   const a = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-ss", fmt(s.start), "-i", s.in, "-t", fmt(s.dur),
     "-vf", vf,
-    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p",
+    ...INTERMEDIATE_ENCODE,
   ];
   if (fades.a.length) a.push("-af", fades.a.join(","));
-  a.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", s.out);
+  a.push(...aacArgs("192k"), s.out);
   return a;
 }
 
 /** GIF stage 2: per-clip palette from the temp mp4 (never the VOD). */
 export function buildGifPaletteArgs(s: { in: string; out: string }): string[] {
   return [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-i", s.in,
     "-vf", "scale=256:-2:flags=lanczos,palettegen=stats_mode=full",
     s.out,
@@ -153,7 +198,7 @@ export function buildGifStage3Args(s: {
   edge: number;
 }): string[] {
   return [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-i", s.in, "-i", s.pal,
     "-lavfi",
     `fps=${s.fps},scale=${s.edge}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`,
@@ -170,8 +215,9 @@ export function buildGifStage3Args(s: {
  * centisecond in that case - the gif then plays at 100/ceil(100/fps),
  * never faster than asked (30 -> 25fps). Rates ffmpeg already rounds
  * UP (15 -> 7cs) or that divide evenly (20, 25) are safe and pass
- * through unchanged. The intermediate, AVIF and sharable tiers keep
- * the exact anim.fps; only the GIF tier snaps.
+ * through unchanged. The intermediate and AVIF tiers keep the exact
+ * anim.fps (the sharable ladder steps fps down on lower rungs); only
+ * the GIF tier snaps.
  */
 export function gifSafeFps(fps: number): number {
   const cs = 100 / fps;
@@ -196,7 +242,7 @@ export function buildAvifArgs(s: {
   encoder: AvifEncoder;
 }): string[] {
   return [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-i", s.in,
     "-c:v", s.encoder, "-crf", String(s.crf), "-pix_fmt", "yuv420p",
     "-an", s.out,
@@ -222,46 +268,16 @@ export function buildShareMp4Args(s: {
   crf: number;
   audio: boolean;
 }): string[] {
-  const scale =
-    s.axis === "h" ? `scale=-2:${s.edge}:flags=lanczos` : `scale=${s.edge}:-2:flags=lanczos`;
   const a = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-i", s.in,
-    "-vf", `${scale},fps=${s.fps},setpts=PTS-STARTPTS`,
+    "-vf", `${rungScaleArgs(s.axis, s.edge)},fps=${s.fps},setpts=PTS-STARTPTS`,
+    ...crfEncodeArgs(s.encoder, s.crf),
   ];
-  if (s.encoder === "h264_nvenc") {
-    // constqp, not "crf": this nvenc build has no crf rc value (the
-    // -cq there is the constant QP, the same quality knob as x264's crf).
-    a.push(
-      "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "constqp",
-      "-cq", String(s.crf), "-profile:v", "high",
-    );
-  } else {
-    a.push("-c:v", "libx264", "-preset", "slow", "-crf", String(s.crf), "-profile:v", "high");
-  }
   if (s.audio) a.push("-c:a", "copy");
   else a.push("-an");
-  a.push("-movflags", "+faststart", s.out);
+  a.push(...FASTSTART, s.out);
   return a;
-}
-
-/** Single-frame jpeg for the crop preview. */
-export function buildPreviewArgs(s: {
-  in: string;
-  out: string;
-  time: number;
-  maxW: number;
-  crop: CropBox | null;
-}): string[] {
-  const vf = [cropFilter(s.crop), `scale=${s.maxW}:-2:flags=lanczos`]
-    .filter(Boolean)
-    .join(",");
-  return [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-    "-ss", fmt(s.time), "-i", s.in, "-frames:v", "1",
-    "-vf", vf,
-    s.out,
-  ];
 }
 
 /**
@@ -269,7 +285,8 @@ export function buildPreviewArgs(s: {
  * group's target size (scale-to-fit + center pad, so different crops in
  * one group never mix resolutions), re-timed to the group fps, with the
  * part's intro/outro fades on both edges (fade length pre-clamped by
- * comboFade). Video is always the fast intermediate encode; audio is the
+ * comboFade; fade 0 emits no fade filters - the shared fadeFilters
+ * guard). Video is always the fast intermediate encode; audio is the
  * source aac, a silent aac track (parts with audio off in a group that
  * has audio), or nothing.
  */
@@ -285,33 +302,27 @@ export function buildComboCutArgs(s: {
   fade: number;
   audio: "source" | "silent" | "none";
 }): string[] {
-  const fadeOut = Math.max(0, s.dur - s.fade);
+  const fades = fadeFilters(s.dur, s.fade);
   const vf = [
     cropFilter(s.crop),
     `scale=${s.targetW}:${s.targetH}:force_original_aspect_ratio=decrease,pad=${s.targetW}:${s.targetH}:(ow-iw)/2:(oh-ih)/2`,
     `fps=${s.fps}`,
-    `fade=t=in:st=0:d=${fmt(s.fade)}`,
-    `fade=t=out:st=${fmt(fadeOut)}:d=${fmt(s.fade)}`,
+    ...fades.v,
     "setpts=PTS-STARTPTS",
   ]
     .filter(Boolean)
     .join(",");
-  const a = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
-    "-ss", fmt(s.start), "-i", s.in,
-  ];
+  const a = [...PREAMBLE, "-ss", fmt(s.start), "-i", s.in];
   if (s.audio === "silent") {
     a.push("-f", "lavfi", "-t", fmt(s.dur), "-i", "anullsrc=r=48000:cl=stereo");
   }
   a.push("-vf", vf);
-  a.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p");
+  a.push(...INTERMEDIATE_ENCODE);
   if (s.audio === "source") {
-    a.push(
-      "-af", `afade=t=in:st=0:d=${fmt(s.fade)},afade=t=out:st=${fmt(fadeOut)}:d=${fmt(s.fade)}`,
-      "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-    );
+    if (fades.a.length) a.push("-af", fades.a.join(","));
+    a.push(...aacArgs("192k"));
   } else if (s.audio === "silent") {
-    a.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000");
+    a.push(...aacArgs("192k"));
   } else {
     a.push("-an");
   }
@@ -323,10 +334,11 @@ export function buildComboCutArgs(s: {
  * Preview combined tier: one part's middle section cut from its
  * pre-cut segment (already at the group's target size, so no crop or
  * scale here), re-timed to the fixed preview fps with its own
- * intro/outro fades on both edges (fade length pre-clamped by comboFade).
- * Same fast intermediate encode as the full-tier cuts so the section
- * concat stays frame-accurate; the audio mirrors the part's (source aac,
- * a silent aac track for parts muted in a group that has audio, or none).
+ * intro/outro fades on both edges (fade length pre-clamped by
+ * comboFade; fade 0 emits no fade filters). Same fast intermediate
+ * encode as the full-tier cuts so the section concat stays
+ * frame-accurate; the audio mirrors the part's (source aac, a silent
+ * aac track for parts muted in a group that has audio, or none).
  */
 export function buildComboShareSectionArgs(s: {
   in: string;
@@ -337,29 +349,19 @@ export function buildComboShareSectionArgs(s: {
   fade: number;
   audio: "source" | "silent" | "none";
 }): string[] {
-  const fadeOut = Math.max(0, s.dur - s.fade);
-  const vf = [
-    `fps=${s.fps}`,
-    `fade=t=in:st=0:d=${fmt(s.fade)}`,
-    `fade=t=out:st=${fmt(fadeOut)}:d=${fmt(s.fade)}`,
-    "setpts=PTS-STARTPTS",
-  ].join(",");
-  const a = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
-    "-ss", fmt(s.ss), "-i", s.in,
-  ];
+  const fades = fadeFilters(s.dur, s.fade);
+  const vf = [`fps=${s.fps}`, ...fades.v, "setpts=PTS-STARTPTS"].join(",");
+  const a = [...PREAMBLE, "-ss", fmt(s.ss), "-i", s.in];
   if (s.audio === "silent") {
     a.push("-f", "lavfi", "-t", fmt(s.dur), "-i", "anullsrc=r=48000:cl=stereo");
   }
   a.push("-vf", vf);
-  a.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p");
+  a.push(...INTERMEDIATE_ENCODE);
   if (s.audio === "source") {
-    a.push(
-      "-af", `afade=t=in:st=0:d=${fmt(s.fade)},afade=t=out:st=${fmt(fadeOut)}:d=${fmt(s.fade)}`,
-      "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-    );
+    if (fades.a.length) a.push("-af", fades.a.join(","));
+    a.push(...aacArgs("192k"));
   } else if (s.audio === "silent") {
-    a.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000");
+    a.push(...aacArgs("192k"));
   } else {
     a.push("-an");
   }
@@ -387,28 +389,15 @@ export function buildComboShareArgs(s: {
   crf: number;
   audio: boolean;
 }): string[] {
-  const scale =
-    s.axis === "h"
-      ? `scale=-2:${s.edge}:flags=lanczos`
-      : `scale=${s.edge}:-2:flags=lanczos`;
   const a = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-f", "concat", "-safe", "0", "-i", s.list,
-    "-vf", `${scale},fps=${s.fps},setpts=PTS-STARTPTS`,
+    "-vf", `${rungScaleArgs(s.axis, s.edge)},fps=${s.fps},setpts=PTS-STARTPTS`,
+    ...crfEncodeArgs(s.encoder, s.crf),
   ];
-  if (s.encoder === "h264_nvenc") {
-    // This encoder's quality-based mode is constqp (no "crf" rc value -
-    // -cq there is the constant QP, the same quality knob as x264's crf).
-    a.push(
-      "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "constqp",
-      "-cq", String(s.crf), "-profile:v", "high",
-    );
-  } else {
-    a.push("-c:v", "libx264", "-preset", "slow", "-crf", String(s.crf), "-profile:v", "high");
-  }
-  if (s.audio) a.push("-c:a", "aac", "-b:a", "96k", "-ar", "48000");
+  if (s.audio) a.push(...aacArgs("96k"));
   else a.push("-an");
-  a.push("-movflags", "+faststart", s.out);
+  a.push(...FASTSTART, s.out);
   return a;
 }
 
@@ -427,12 +416,12 @@ export function buildConcatArgs(s: {
   kbit: number;
 }): string[] {
   const a = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    ...PREAMBLE,
     "-f", "concat", "-safe", "0", "-i", s.list,
     ...mp4VideoEncoderArgs(s.encoder, Math.round(s.kbit)),
   ];
-  if (s.audio) a.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000");
+  if (s.audio) a.push(...aacArgs("192k"));
   else a.push("-an");
-  a.push("-movflags", "+faststart", s.out);
+  a.push(...FASTSTART, s.out);
   return a;
 }
