@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { AvifEncoder } from "./args";
+import { CANCELLED_ERROR } from "./types";
 
 // Fallback locations when the binary is not on PATH (this machine).
 const BIN_FALLBACKS: Record<string, string> = {
@@ -77,7 +78,7 @@ export function run(
 /** Thrown (and surfaced as the job error) when a user cancels a running job. */
 export class CancelledError extends Error {
   constructor() {
-    super("cancelled by user");
+    super(CANCELLED_ERROR);
     this.name = "CancelledError";
   }
 }

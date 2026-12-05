@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildLadder,
   emergencyRung,
+  longAxis,
   sharableCap,
 } from "../src/lib/ladder";
 
@@ -130,6 +131,14 @@ describe("emergencyRung", () => {
 
   test("scales with the max edge", () => {
     expect(emergencyRung(1440, 30)).toEqual({ edge: 270, fps: 25 });
+  });
+});
+
+describe("longAxis", () => {
+  test("the longer axis holds the longest edge; a square frame favors w", () => {
+    expect(longAxis(1920, 1080)).toBe("w");
+    expect(longAxis(1080, 1920)).toBe("h");
+    expect(longAxis(900, 900)).toBe("w");
   });
 });
 

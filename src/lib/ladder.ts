@@ -17,6 +17,11 @@ export function evenFloor(x: number): number {
 /** Which axis of the full-tier frame holds the longest edge. */
 export type LongAxis = "w" | "h";
 
+/** Which axis of a w x h frame holds the longest edge (a square favors w). */
+export function longAxis(w: number, h: number): LongAxis {
+  return w >= h ? "w" : "h";
+}
+
 /**
  * Cap and scale axis for the sharable ladder: the cap is the user's
  * maxEdge limited to the full tier's LONGEST edge (never upscaling), and
@@ -24,7 +29,7 @@ export type LongAxis = "w" | "h";
  * that axis, so a portrait crop's height stays under maxEdge too.
  */
 export function sharableCap(maxEdge: number, w: number, h: number): { cap: number; axis: LongAxis } {
-  return { cap: Math.min(maxEdge, evenFloor(Math.max(w, h))), axis: w >= h ? "w" : "h" };
+  return { cap: Math.min(maxEdge, evenFloor(Math.max(w, h))), axis: longAxis(w, h) };
 }
 
 /**

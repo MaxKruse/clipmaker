@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { batchTimeLabel, findOutput, groupBatches, isActiveJob, jobCounts, retryRequest, resolveTier, sortJobs } from "../src/lib/jobs";
+import { appendWarning, batchTimeLabel, findOutput, groupBatches, isActiveJob, jobCounts, resolveClipNo, retryRequest, resolveTier, sortJobs } from "../src/lib/jobs";
 import { defaultClip, type Job, type JobOutput } from "../src/lib/types";
 
 const job = (id: string, clipNo: number, createdAt: number): Job => ({
   id,
   videoId: "v1",
-  videoName: "v1.mp4",
   clip: { ...defaultClip(), id: "c-" + id },
   clipNo,
   status: "queued",
@@ -165,5 +164,44 @@ describe("retryRequest", () => {
       nos: [],
       combine: ["highlight"],
     });
+  });
+});
+
+describe("resolveClipNo", () => {
+  const mk = (id: string) => ({ ...defaultClip(), id });
+
+  test("a valid client-sent nos entry wins", () => {
+    const saved = [mk("a"), mk("b"), mk("c")];
+    expect(resolveClipNo(0, [9], mk("c"), saved)).toBe(9);
+  });
+
+  test("missing or invalid nos falls back to the clip's stored queue position", () => {
+    const saved = [mk("a"), mk("b"), mk("c")];
+    // A combined-job retry sends no nos: the parts must land back at
+    // their stored positions, not at the retry batch's subset indices.
+    expect(resolveClipNo(0, [], mk("c"), saved)).toBe(3);
+    expect(resolveClipNo(0, null, mk("c"), saved)).toBe(3);
+    expect(resolveClipNo(0, [0], mk("c"), saved)).toBe(3);
+    expect(resolveClipNo(0, ["2"], mk("c"), saved)).toBe(3);
+    expect(resolveClipNo(0, [2.5], mk("c"), saved)).toBe(3);
+  });
+
+  test("a clip no longer in the stored list falls back to the subset index", () => {
+    expect(resolveClipNo(1, [], mk("gone"), [mk("a")])).toBe(2);
+  });
+});
+
+describe("appendWarning", () => {
+  test("the first warning sets the row's warning", () => {
+    const j = job("w", 1, 0);
+    appendWarning(j, "first");
+    expect(j.warning).toBe("first");
+  });
+
+  test("later warnings append instead of replacing", () => {
+    const j = job("w", 1, 0);
+    appendWarning(j, "first");
+    appendWarning(j, "second");
+    expect(j.warning).toBe("first · second");
   });
 });

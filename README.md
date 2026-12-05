@@ -89,9 +89,8 @@ port).
    resize it from any of the 8 handles, and lock the aspect ratio
    (16:9, 1:1, 9:16 for vertical/Shorts, 4:5, source). To straighten a tilted shot, grab the round
    handle just outside a corner and drag - the crop turns about its
-   center and is exported level (no black corners). A live preview shows the
-   exact frame that will
-   be exported. Clicking the video never starts playback - use the
+   center and is exported level (no black corners). Clicking the video
+   never starts playback - use the
    Play button or `space`.
    A thin scrub bar sits directly under the video: click or drag it
    to jump anywhere; the active in/out range shows as a band.
@@ -155,8 +154,8 @@ port).
    the rest of the batch to finish. A failed row (anything except a
    user cancel) has a **retry** button: it re-exports the clip snapshot
    that job had, at the same queue position (a failed compilation
-   re-exports its parts and the combined file). Each finished row's
-   files sit next to an **open folder** button that reveals the video's
+   re-exports its parts and the combined file). Each row's files sit
+   next to an **open folder** button that reveals the video's
    export folder in your file manager. Files are also written to
    `out/<video-id>/` on disk, sharable copies in
    `out/<video-id>/sharable/`, combined files in
@@ -241,13 +240,15 @@ video: drop a file into an ingest folder and refresh the page.
 
 On every page load, clipmaker probes each file in the folder and moves
 the good ones into `uploads/`, loading them as videos. A freshly
-ingested video becomes the active one, and a one-line report under the
-video loader says what happened:
+ingested video becomes the active one, and a one-line report in the
+top bar (next to the video button) says what happened:
 
 - **still writing** - the file is still being written (or still locked
-  by the copy in progress); it is picked up on the next refresh.
-- **ingest failed** - the file could not be probed. It is moved to
-  `ingest/failed/` with a `.err` file next to it that explains why.
+  by the copy in progress), or it could not be probed yet (a file
+  mid-write probes as garbage); it is picked up on the next refresh.
+- **ingest failed** - the file could not be probed after three
+  consecutive refreshes. It is moved to `ingest/failed/` with a `.err`
+  file next to it that explains why.
 
 Note: ingested files are *moved*, not copied, and are treated like
 uploads - removing the video from the app deletes its export files, and

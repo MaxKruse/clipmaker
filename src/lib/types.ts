@@ -135,10 +135,15 @@ export interface JobOutput {
 
 export type JobStatus = "queued" | "running" | "done" | "error";
 
+/** The error message a user-cancelled job settles with. One home for the
+ * string: the runner writes it (cancel + settle paths), the export modal
+ * reads it (retry gating) - a rewording in one place can no longer
+ * silently change behavior in the other. */
+export const CANCELLED_ERROR = "cancelled by user";
+
 export interface Job {
   id: string;
   videoId: string;
-  videoName: string;
   clip: ClipSpec;
   /** 1-based clip number used for output naming. */
   clipNo: number;

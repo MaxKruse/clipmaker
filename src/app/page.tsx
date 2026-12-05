@@ -84,11 +84,15 @@ export default function Page() {
   // save effect re-runs (a video switch), so the payload lives here and
   // gets flushed on switch and on unload instead of being dropped.
   const pendingSave = useRef<{ id: string; body: string } | null>(null);
+  // In-flight save flushes per video id: a reload of a video whose save is
+  // still landing must wait for it, or it adopts the pre-edit list and the
+  // debounce re-saves it over the edit (A -> B -> A within the window).
+  const inflightSaves = useRef(new Map<string, Promise<void>>());
   const flushPendingSave = (): Promise<void> => {
     const p = pendingSave.current;
     if (!p) return Promise.resolve();
     pendingSave.current = null;
-    return fetch(`/api/videos/${p.id}/clips`, {
+    const done = fetch(`/api/videos/${p.id}/clips`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: p.body,
@@ -96,6 +100,11 @@ export default function Page() {
     })
       .catch(() => {})
       .then(() => undefined);
+    inflightSaves.current.set(p.id, done);
+    void done.then(() => {
+      if (inflightSaves.current.get(p.id) === done) inflightSaves.current.delete(p.id);
+    });
+    return done;
   };
 
   // Seam dragging: a panel starts at its natural height, which is only
@@ -192,6 +201,8 @@ export default function Page() {
     if (!activeId) return;
     const id = activeId;
     let alive = true;
+    let timer: number | undefined;
+    let attempt = 0;
     const load = () =>
       fetch(`/api/videos/${id}/clips`)
       .then((r) => r.json())
@@ -215,13 +226,29 @@ export default function Page() {
           else v.addEventListener("loadedmetadata", apply, { once: true });
         }
       })
-      .catch(() => {});
-    // A pending save for THIS video must land before the reload: otherwise
-    // the reload adopts the pre-edit list and the debounce re-saves it over
-    // the edit (A -> B -> A within the debounce window).
-    void (pendingSave.current?.id === id ? flushPendingSave().then(load) : load());
+      .catch(() => {
+        if (!alive) return;
+        // A transient failure must not stick the load gate forever: the
+        // save effect gates on clipsLoadedFor, so one failed fetch would
+        // silently block every later save for this video. Retry with
+        // exponential backoff until the project file lands (a server
+        // restart recovers on its own; no user action needed).
+        attempt++;
+        timer = window.setTimeout(load, Math.min(30_000, 500 * 2 ** attempt));
+      });
+    // A save for THIS video must land before the reload: flush the pending
+    // payload and wait for any flush already in flight, otherwise the
+    // reload adopts the pre-edit list and the debounce re-saves it over
+    // the edit (A -> B -> A within the window).
+    void (async () => {
+      if (pendingSave.current?.id === id) await flushPendingSave();
+      const f = inflightSaves.current.get(id);
+      if (f) await f;
+      if (alive) load();
+    })();
     return () => {
       alive = false;
+      if (timer) window.clearTimeout(timer);
     };
   }, [activeId]);
 

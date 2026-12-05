@@ -14,6 +14,11 @@ interface Status {
   frames: Frame[];
 }
 
+/** Consecutive status-poll failures tolerated before the strip gives up
+ * (a deleted video 404s forever; a restarting server recovers within the
+ * retry window). */
+const MAX_POLL_FAILURES = 5;
+
 interface Props {
   videoId: string;
   /** Seek the player to a frame's time (called on thumbnail click). */
@@ -33,16 +38,22 @@ export function Filmstrip({ videoId, onSeek }: Props) {
     const id = videoId;
     let alive = true;
     let timer: number | undefined;
+    let fails = 0;
     const poll = async () => {
       try {
         const res = await fetch(`/api/videos/${id}/filmstrip`);
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`status ${res.status}`);
         const j: Status = await res.json();
         if (!alive) return;
         setSt(j);
+        fails = 0;
         if (!j.ready) timer = window.setTimeout(poll, 500);
       } catch {
-        // server restarting - stop polling, it recovers on the next open
+        // A transient failure (server restarting, a blip) must not freeze
+        // the strip on "loading...": retry with capped linear backoff.
+        if (!alive) return;
+        fails++;
+        if (fails <= MAX_POLL_FAILURES) timer = window.setTimeout(poll, 1000 * fails);
       }
     };
     setSt(null);

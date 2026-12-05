@@ -1,8 +1,8 @@
 # API reference
 
 Thin route handlers over `store`/`runner` (src/app/api/**). The sharp
-rules (page load = ingest trigger, the runner as the only ffmpeg
-caller, the export-dir path rule) live in AGENTS.md.
+rules (page load = ingest trigger, the runner as the only export-job
+ffmpeg spawner, the export-dir path rule) live in AGENTS.md.
 
 - `POST /api/videos` - JSON `{path}` registers a local file (probed,
   referenced in place); a raw body (no multipart) with an `x-filename`
@@ -17,7 +17,10 @@ caller, the export-dir path rule) live in AGENTS.md.
   export dir `out/<videoId>/` and filmstrip cache `thumbs/<videoId>/`);
   first cancels the video's queued/running exports (queued settle at
   once, running are killed and their late settle is a no-op on the
-  gone video), then drops ALL of the video's jobs.
+  gone video), then removes the runtime dirs and drops ALL of the
+  video's jobs. A dir that will not go (a duration-check ffprobe can
+  still hold an export file open) keeps the session and returns a
+  retryable 500 instead of half-deleting.
 - `GET /api/videos/[id]/open` - reveals the video's export folder in the
   OS file manager: `mkdir -p exportDir(OUT_DIR, id)` (the runner's dated
   subfolder rule), then spawn `explorer` (Windows) / `open` (macOS) /
@@ -39,17 +42,15 @@ caller, the export-dir path rule) live in AGENTS.md.
   `ClipDefaults` object directly; PUT sanitizes the body through
   `toDefaults`, persists it to `.data/defaults.json`, and returns
   `{ok: true}`.
-- `POST /api/preview` - `{videoId, time, crop}` -> one cropped JPEG at
-  <=480px; `crop` is `{x,y,w,h,angle}` (a tilted crop is straightened, like
-  the export); `time` is floored to the frame grid, the same frame the
-  export will cut at.
 - `POST /api/export` - `{videoId, clips, combine?, nos?}` - validates
   each clip server-side (start clamped to duration, end clamped to
   duration+0.5, min 0.2s). EVERY
   clip always gets its own job (`clipNo` = the clip's 1-based position in
   the video's clip list). `nos` is an optional parallel array of those
-  positions (sent by the client from the in-memory queue); each entry
-  falls back to the subset index when missing or invalid.
+  positions (sent by the client from the in-memory queue); an entry
+  that is missing or invalid falls back to the clip's position in the
+  video's stored clip list (`resolveClipNo`, lib/jobs.ts - what a
+  combined-job retry gets back), then to the subset index.
   `combine` (optional) is an ARRAY of note keys (canonical form:
   trimmed + lowercased, `combineKey` in lib/combine.ts): for each
   key, the same-note group (empty note = never grouped) with 2+
@@ -60,10 +61,11 @@ caller, the export-dir path rule) live in AGENTS.md.
 - `GET /api/jobs` (newest batch first, clip order within a batch),
   `DELETE /api/jobs` (clear finished),
   `DELETE /api/jobs/[id]` - cancel one queued/running job: sets the
-  cancel flag, kills the job's ffmpeg process tree, settles the job as
-  `error: "cancelled by user"` and removes its `.tmp/<id>/` (returns
-  `{cancelled: false}` when the job is already settled); 404 for an
-  unknown id.
+  cancel flag, kills the job's ffmpeg process tree, and the job
+  settles as `error: "cancelled by user"` through its own settle path
+  (which removes its `.tmp/<id>/`; a queued job never created one).
+  Returns `{ok: true, cancelled}` - `cancelled: false` when the job
+  was already settled; 404 for an unknown id.
   `GET /api/jobs/[id]/file?k=mp4|gif|avif&t=full|sharable|preview` (attachment
   download; `k` picks the kind, `t` the tier - a link without `t`
   keeps the first match; content-type per extension - `video/mp4`,

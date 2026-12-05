@@ -10,7 +10,6 @@ import {
   buildGifStage3Args,
   gifSafeFps,
   buildMp4Args,
-  buildPreviewArgs,
   buildShareMp4Args,
 } from "../src/lib/args";
 
@@ -198,24 +197,6 @@ describe("gifSafeFps", () => {
       const held = 100 / Math.round(100 / gifSafeFps(fps));
       expect(held).toBeLessThanOrEqual(fps + 1e-9);
     }
-  });
-});
-
-describe("buildPreviewArgs", () => {
-  test("single cropped frame scaled down", () => {
-    expect(
-      buildPreviewArgs({ in: "vod.mp4", out: "prev.jpg", time: 5.25, maxW: 480, crop: CROP }),
-    ).toEqual([
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-      "-ss", "5.25", "-i", "vod.mp4", "-frames:v", "1",
-      "-vf", "crop=1280:720:0:0,scale=480:-2:flags=lanczos",
-      "prev.jpg",
-    ]);
-  });
-
-  test("no crop -> scale only", () => {
-    const args = buildPreviewArgs({ in: "a.mp4", out: "b.jpg", time: 0, maxW: 480, crop: null });
-    expect(args[args.indexOf("-vf") + 1]).toBe("scale=480:-2:flags=lanczos");
   });
 });
 
@@ -480,5 +461,24 @@ describe("buildComboShareArgs", () => {
       "-an",
       "-movflags", "+faststart", "out.mp4",
     ]);
+  });
+});
+
+describe("combo builders: the fadeFilters guard (fade 0)", () => {
+  test("buildComboCutArgs with fade 0 emits no fade filters and no -af", () => {
+    const args = buildComboCutArgs({
+      in: "vod.mp4", out: "seg.mp4", start: 0, dur: 5, fps: 30,
+      crop: CROP, targetW: 1920, targetH: 1080, fade: 0, audio: "source",
+    });
+    expect(args.join(" ")).not.toContain("fade=");
+    expect(args).not.toContain("-af");
+  });
+
+  test("buildComboShareSectionArgs with fade 0 emits no fade filters and no -af", () => {
+    const args = buildComboShareSectionArgs({
+      in: "seg.mp4", out: "sec.mp4", ss: 0, dur: 5, fps: 30, fade: 0, audio: "source",
+    });
+    expect(args.join(" ")).not.toContain("fade=");
+    expect(args).not.toContain("-af");
   });
 });

@@ -5,7 +5,7 @@ import { Dialog } from "@/components/Dialog";
 import { humanSize } from "@/lib/human";
 import { batchTimeLabel, groupBatches, isActiveJob, resolveTier } from "@/lib/jobs";
 import { stageText } from "@/lib/stages";
-import type { Job } from "@/lib/types";
+import { CANCELLED_ERROR, type Job } from "@/lib/types";
 
 function Spinner({ className = "size-4" }: { className?: string }) {
   return (
@@ -74,7 +74,7 @@ function JobRow({
 }) {
   const active = job.status === "queued" || job.status === "running";
   // A user cancel is a deliberate "stop"; retrying it would undo the choice.
-  const retryable = job.status === "error" && job.error !== "cancelled by user";
+  const retryable = job.status === "error" && job.error !== CANCELLED_ERROR;
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-panel2 p-3">
       <div className="flex items-center gap-2">

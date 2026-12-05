@@ -1,3 +1,5 @@
+import { clamp } from "./math";
+
 export interface CropBox {
   x: number;
   y: number;
@@ -30,7 +32,6 @@ export function aspectRatio(a: Aspect, srcW: number, srcH: number): number {
   return srcW / srcH;
 }
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** Round to the nearest even integer (yuv420p needs even dims/offsets). */
 const even = (n: number) => Math.round(n) - (Math.round(n) & 1);
 /** Smallest even integer >= n. */

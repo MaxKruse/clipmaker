@@ -5,14 +5,38 @@ import type { ClipSpec, Job, JobOutput } from "./types";
  * The POST /api/export body that retries a settled job. A single-clip job
  * re-exports its own clip snapshot (not the video's current list) at the
  * same queue position; a combined job re-exports the group's parts and the
- * group's combine key - the parts get their individual jobs again, like the
- * original export did.
+ * group's combine key - the parts send no `nos`, so the export route
+ * resolves their queue positions from the video's stored clip list
+ * (`resolveClipNo`) and they land back on their own filenames.
  */
 export function retryRequest(j: Job): { clips: ClipSpec[]; nos: number[]; combine: string[] } {
   if (j.clips && j.clips.length >= 2) {
     return { clips: j.clips, nos: [], combine: [combineKey(j.clips[0].note)] };
   }
   return { clips: [j.clip], nos: [j.clipNo], combine: [] };
+}
+
+/**
+ * Append a warning to a job's warning line. One job can collect more than
+ * one cause (a duration miss AND a preview-cap miss); appending keeps
+ * them all visible, where an assignment would silently drop the earlier.
+ */
+export function appendWarning(j: Job, msg: string): void {
+  j.warning = j.warning ? `${j.warning} · ${msg}` : msg;
+}
+
+/**
+ * The 1-based queue position of an exported clip: the client-sent `nos`
+ * entry when it is a valid position, else the clip's position in the
+ * video's STORED clip list (what a combined-job retry gets back - it
+ * sends no nos, and its parts must not be renumbered into other clips'
+ * filenames), else the subset index as the last resort.
+ */
+export function resolveClipNo(i: number, nos: unknown[] | null, clip: ClipSpec, saved: ClipSpec[]): number {
+  const n = nos?.[i];
+  if (typeof n === "number" && Number.isInteger(n) && n >= 1) return n;
+  const at = saved.findIndex((c) => c.id === clip.id);
+  return at >= 0 ? at + 1 : i + 1;
 }
 
 /**

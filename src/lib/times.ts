@@ -12,13 +12,23 @@ export function parseTime(input: string): number {
   return sec;
 }
 
+/**
+ * The ms-precise decomposition shared by the display formatters: the
+ * rounded milliseconds of `sec` split into h/m/s plus the leftover ms.
+ */
+function decomposeMs(sec: number): { h: number; m: number; s: number; r: number } {
+  const ms = Math.round(Math.max(0, sec) * 1000);
+  return {
+    h: Math.floor(ms / 3_600_000),
+    m: Math.floor((ms % 3_600_000) / 60_000),
+    s: Math.floor((ms % 60_000) / 1000),
+    r: ms % 1000,
+  };
+}
+
 /** Millisecond-precise display: "m:ss.mmm" or "h:mm:ss.mmm". */
 export function formatTime(sec: number): string {
-  const ms = Math.round(Math.max(0, sec) * 1000);
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.floor((ms % 3_600_000) / 60_000);
-  const s = Math.floor((ms % 60_000) / 1000);
-  const r = ms % 1000;
+  const { h, m, s, r } = decomposeMs(sec);
   const ss = `${String(s).padStart(2, "0")}.${String(r).padStart(3, "0")}`;
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
@@ -40,11 +50,7 @@ export function formatShort(sec: number): string {
  * ("14:47.5", "14:47.05"). parseTime accepts every output.
  */
 export function formatClipTime(sec: number): string {
-  const ms = Math.round(Math.max(0, sec) * 1000);
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.floor((ms % 3_600_000) / 60_000);
-  const s = Math.floor((ms % 60_000) / 1000);
-  const r = ms % 1000;
+  const { h, m, s, r } = decomposeMs(sec);
   let base = h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
   if (r > 0) {
     const frac = String(r).padStart(3, "0").replace(/0+$/, "");
