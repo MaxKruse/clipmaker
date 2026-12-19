@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { probeVideo, type ProbeResult } from "./ffmpeg";
+import { log } from "./logstore";
 import { INGEST_DIR, UPLOADS_DIR, store } from "./store";
 import { type VideoInfo } from "./types";
 import { newVideoId } from "./vodDate";
@@ -141,6 +142,7 @@ async function ingestOne(src: string, name: string, report: IngestReport): Promi
     if (n < FAILED_PROBE_LIMIT) {
       // Possibly still mid-write (truncated moov, writer lock): leave it
       // in place and retry on the next sweep.
+      log("ingest", "warn", `${name}: probe failed (attempt ${n}/${FAILED_PROBE_LIMIT}) - ${errMsg(e)}`);
       report.pending.push(name);
       return;
     }
@@ -157,6 +159,7 @@ async function ingestOne(src: string, name: string, report: IngestReport): Promi
   }
   if (size1 !== size0) {
     // Still being written - leave it in place, the next sweep picks it up.
+    log("ingest", "info", `${name}: still being written`);
     report.pending.push(name);
     return;
   }
@@ -177,6 +180,7 @@ async function ingestOne(src: string, name: string, report: IngestReport): Promi
         fs.unlinkSync(src);
       } catch (copyErr) {
         fs.rmSync(dir, { recursive: true, force: true });
+        log("ingest", "error", `${name}: rejected - move failed: ${errMsg(copyErr)}`);
         report.rejected.push({ name, reason: `move failed: ${errMsg(copyErr)}` });
         return;
       }
@@ -187,15 +191,18 @@ async function ingestOne(src: string, name: string, report: IngestReport): Promi
       if (action === "pending") {
         // Still owned by the writing process (e.g. a copy in progress):
         // leave it in place, the next sweep retries it.
+        log("ingest", "info", `${name}: move blocked (the writer still owns the file)`);
         report.pending.push(name);
         return;
       }
+      log("ingest", "error", `${name}: rejected - move failed: ${errMsg(e)}`);
       report.rejected.push({ name, reason: `move failed: ${errMsg(e)}` });
       return;
     }
   }
   const v: VideoInfo = { id, name, path: dest, uploaded: true, ...info };
   store.addVideo(v);
+  log("ingest", "ok", `ingested ${name} -> uploads/${id}/`);
   report.ingested.push({ name, id });
 }
 
@@ -214,5 +221,6 @@ function quarantine(src: string, name: string, reason: string, report: IngestRep
     // Quarantine failed (e.g. the file is locked): it stays in the root
     // and gets retried on the next sweep.
   }
+  log("ingest", "error", `quarantined ${name} - ${reason}`);
   report.rejected.push({ name, reason });
 }

@@ -83,10 +83,9 @@ function mp4VideoEncoderArgs(encoder: Mp4Encoder, kbit: number): string[] {
 }
 
 /**
- * Quality-based rung encode, shared by the sharable mp4 and the combined
- * preview tier (one home, so the two cannot drift): x264 crf, or nvenc
- * constqp - this nvenc build has no crf rc value, and the -cq there is
- * the constant QP, the same quality knob as x264's crf.
+ * Quality-based rung encode of the combined preview tier: x264 crf, or
+ * nvenc constqp - this nvenc build has no crf rc value, and the -cq there
+ * is the constant QP, the same quality knob as x264's crf.
  */
 function crfEncodeArgs(encoder: Mp4Encoder, crf: number): string[] {
   if (encoder === "h264_nvenc") {
@@ -100,7 +99,7 @@ function crfEncodeArgs(encoder: Mp4Encoder, crf: number): string[] {
 
 /**
  * Scale a ladder rung's edge on the frame's long axis (`axis`). Callers
- * cap the edge first (sharableCap), so a rung never upscales.
+ * cap the edge first (edgeCap), so a rung never upscales.
  */
 function rungScaleArgs(axis: "w" | "h", edge: number): string {
   return axis === "h" ? `scale=-2:${edge}:flags=lanczos` : `scale=${edge}:-2:flags=lanczos`;
@@ -136,12 +135,10 @@ export function buildMp4Args(s: Mp4Args): string[] {
 
 /**
  * Animated stage 1: temp FULL-RES mp4 cut straight from the source,
- * re-timed to the anim fps, with the clip's audio (the sharable mp4
- * copies it; a silent source just has no audio stream). The clip's fade
- * is baked in here so EVERY tier derived from the cut (gif, avif,
- * sharable mp4 - video, plus the sharable's audio) carries it. Both
- * tiers are derived from it: the full-quality output directly, the
- * sharable one downscaled per rung.
+ * re-timed to the anim fps. The clip's fade is baked in here so both
+ * tiers derived from the cut (gif and avif) carry it. Video only: the
+ * gif format holds no audio and the avif encode is `-an`, so nothing
+ * downstream of this cut ever reads an audio stream.
  *
  * `setpts=PTS-STARTPTS` re-bases the fps grid to 0 (the pattern every
  * builder that re-times from a seeked source uses): a `-ss` fast seek can
@@ -165,15 +162,13 @@ export function buildGifStage1Args(s: {
   const vf = [cropFilter(s.crop), `fps=${s.fps}`, ...fades.v, "setpts=PTS-STARTPTS"]
     .filter(Boolean)
     .join(",");
-  const a = [
+  return [
     ...PREAMBLE,
     "-ss", fmt(s.start), "-i", s.in, "-t", fmt(s.dur),
     "-vf", vf,
     ...INTERMEDIATE_ENCODE,
+    s.out,
   ];
-  if (fades.a.length) a.push("-af", fades.a.join(","));
-  a.push(...aacArgs("192k"), s.out);
-  return a;
 }
 
 /** GIF stage 2: per-clip palette from the temp mp4 (never the VOD). */
@@ -187,8 +182,11 @@ export function buildGifPaletteArgs(s: { in: string; out: string }): string[] {
 }
 
 /**
- * GIF stage 3: final pass from temp mp4 + palette for the full tier:
- * the frame width is the scale target (a no-op scale at the full size).
+ * GIF stage 3: final pass from temp mp4 + palette. The gif tier is
+ * capped at GIF_MAX_EDGE on the frame's LONGEST edge: `edge` is that cap
+ * (already limited to the frame's own longest edge, so the scale never
+ * upscales) and `axis` is the axis it is applied on (a portrait frame
+ * scales the height).
  */
 export function buildGifStage3Args(s: {
   in: string;
@@ -196,12 +194,13 @@ export function buildGifStage3Args(s: {
   out: string;
   fps: number;
   edge: number;
+  axis: "w" | "h";
 }): string[] {
   return [
     ...PREAMBLE,
     "-i", s.in, "-i", s.pal,
     "-lavfi",
-    `fps=${s.fps},scale=${s.edge}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`,
+    `fps=${s.fps},${rungScaleArgs(s.axis, s.edge)}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`,
     s.out,
   ];
 }
@@ -215,9 +214,8 @@ export function buildGifStage3Args(s: {
  * centisecond in that case - the gif then plays at 100/ceil(100/fps),
  * never faster than asked (30 -> 25fps). Rates ffmpeg already rounds
  * UP (15 -> 7cs) or that divide evenly (20, 25) are safe and pass
- * through unchanged. The intermediate and AVIF tiers keep the exact
- * anim.fps (the sharable ladder steps fps down on lower rungs); only
- * the GIF tier snaps.
+ * through unchanged. The intermediate and the AVIF tier keep the exact
+ * anim.fps; only the GIF tier snaps.
  */
 export function gifSafeFps(fps: number): number {
   const cs = 100 / fps;
@@ -247,37 +245,6 @@ export function buildAvifArgs(s: {
     "-c:v", s.encoder, "-crf", String(s.crf), "-pix_fmt", "yuv420p",
     "-an", s.out,
   ];
-}
-
-/**
- * Sharable-tier rung: the full-res intermediate (already cropped and at
- * the anim fps) scaled to the rung edge (the frame's longest edge per
- * `axis`) at the rung fps, quality-based encode (the same quality block
- * as the combined preview tier, so a smaller rung is a smaller file),
- * muxed as mp4 with the moov atom up front. When `audio`, the clip's
- * audio is copied straight from the intermediate (already aac 192k/48k);
- * otherwise the output is silent.
- */
-export function buildShareMp4Args(s: {
-  in: string;
-  out: string;
-  fps: number;
-  edge: number;
-  axis: "w" | "h";
-  encoder: Mp4Encoder;
-  crf: number;
-  audio: boolean;
-}): string[] {
-  const a = [
-    ...PREAMBLE,
-    "-i", s.in,
-    "-vf", `${rungScaleArgs(s.axis, s.edge)},fps=${s.fps},setpts=PTS-STARTPTS`,
-    ...crfEncodeArgs(s.encoder, s.crf),
-  ];
-  if (s.audio) a.push("-c:a", "copy");
-  else a.push("-an");
-  a.push(...FASTSTART, s.out);
-  return a;
 }
 
 /**

@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { probeVideo } from "@/lib/ffmpeg";
 import { removeOrphanedThumbs } from "@/lib/filmstrip";
 import { ingestNotice, sweepIngest } from "@/lib/ingest";
+import { log } from "@/lib/logstore";
 import { UPLOADS_DIR, store } from "@/lib/store";
 import { type VideoInfo } from "@/lib/types";
 import { newVideoId } from "@/lib/vodDate";
@@ -24,6 +25,7 @@ async function registerPath(abs: string): Promise<VideoInfo> {
     ...info,
   };
   store.addVideo(v);
+  log("server", "ok", `registered ${v.name} (${v.duration.toFixed(1)}s, ${v.width}x${v.height}, ${v.fps}fps)`);
   return v;
 }
 
@@ -71,6 +73,7 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       ws.destroy();
       fs.rmSync(dir, { recursive: true, force: true });
+      log("server", "error", `upload of ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
       return NextResponse.json(
         { error: `upload failed: ${e instanceof Error ? e.message : e}` },
         { status: 400 },
@@ -83,11 +86,14 @@ export async function POST(req: NextRequest) {
       v = { id, name, path: dest, uploaded: true, ...info };
     } catch (e) {
       fs.rmSync(dir, { recursive: true, force: true });
+      log("server", "error", `uploaded ${name} could not be probed: ${e instanceof Error ? e.message : String(e)}`);
       return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
     }
     store.addVideo(v);
+    log("server", "ok", `uploaded ${name} (${v.duration.toFixed(1)}s, ${v.width}x${v.height}, ${v.fps}fps)`);
     return NextResponse.json({ id: v.id, video: v });
   } catch (e) {
+    log("server", "error", `video request failed: ${e instanceof Error ? e.message : String(e)}`);
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }

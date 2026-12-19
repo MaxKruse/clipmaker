@@ -10,7 +10,6 @@ import {
   buildGifStage3Args,
   gifSafeFps,
   buildMp4Args,
-  buildShareMp4Args,
 } from "../src/lib/args";
 
 const CROP = { x: 0, y: 0, w: 1280, h: 720, angle: 0 };
@@ -118,7 +117,7 @@ describe("buildMp4Args (nvenc, audio, crop)", () => {
 });
 
 describe("buildGifStage1Args", () => {
-  test("cut a FULL-RES temp mp4 from source with crop (no downscale)", () => {
+  test("cut a FULL-RES temp mp4 from source with crop (no downscale, video only)", () => {
     expect(
       buildGifStage1Args({
         in: "vod.mp4", out: "inter.mp4", start: 30, dur: 10, crop: CROP, fps: 30, fade: 0,
@@ -128,7 +127,7 @@ describe("buildGifStage1Args", () => {
       "-ss", "30", "-i", "vod.mp4", "-t", "10",
       "-vf", "crop=1280:720:0:0,fps=30,setpts=PTS-STARTPTS",
       "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "inter.mp4",
+      "inter.mp4",
     ]);
   });
 
@@ -143,14 +142,13 @@ describe("buildGifStage1Args", () => {
     expect(args[args.indexOf("-vf") + 1]).toBe("fps=60,setpts=PTS-STARTPTS");
   });
 
-  test("fade on: baked into the cut, so every tier derived from it carries it", () => {
+  test("fade on: baked into the cut, so every tier derived from it carries it (video only - no audio)", () => {
     const args = buildGifStage1Args({ in: "vod.mp4", out: "inter.mp4", start: 30, dur: 4, crop: null, fps: 30, fade: 0.5 });
     expect(args[args.indexOf("-vf") + 1]).toBe(
       "fps=30,fade=t=in:st=0:d=0.5,fade=t=out:st=3.5:d=0.5,setpts=PTS-STARTPTS",
     );
-    const af = args[args.indexOf("-af") + 1];
-    expect(af).toBe("afade=t=in:st=0:d=0.5,afade=t=out:st=3.5:d=0.5");
-    expect(args[args.indexOf("-af") + 2]).toBe("-c:a");
+    expect(args).not.toContain("-af");
+    expect(args).not.toContain("-c:a");
   });
 });
 
@@ -166,9 +164,9 @@ describe("buildGifPaletteArgs", () => {
 });
 
 describe("buildGifStage3Args", () => {
-  test("paletteuse with bayer dither", () => {
+  test("paletteuse with bayer dither, landscape axis scales the width", () => {
     expect(
-      buildGifStage3Args({ in: "inter.mp4", pal: "pal.png", out: "out.gif", fps: 25, edge: 512 }),
+      buildGifStage3Args({ in: "inter.mp4", pal: "pal.png", out: "out.gif", fps: 25, edge: 512, axis: "w" }),
     ).toEqual([
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
       "-i", "inter.mp4", "-i", "pal.png",
@@ -177,6 +175,12 @@ describe("buildGifStage3Args", () => {
     ]);
   });
 
+  test("portrait axis scales the height: the longest edge is the target", () => {
+    const args = buildGifStage3Args({ in: "a.mp4", pal: "p.png", out: "b.gif", fps: 25, edge: 512, axis: "h" });
+    expect(args[args.indexOf("-lavfi") + 1]).toBe(
+      "fps=25,scale=-2:512:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5",
+    );
+  });
 });
 
 describe("gifSafeFps", () => {
@@ -217,43 +221,6 @@ describe("buildAvifArgs", () => {
     const iv = args.indexOf("-c:v");
     expect(args.slice(iv, iv + 5)).toEqual(["-c:v", "libaom-av1", "-crf", "42", "-pix_fmt"]);
     expect(args[args.length - 1]).toBe("b.avif");
-  });
-});
-
-describe("buildShareMp4Args", () => {
-  test("x264 crf rung, landscape axis w: audio copied, quality-based, faststart", () => {
-    expect(
-      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 30, edge: 750, axis: "w", encoder: "libx264", crf: 20, audio: true }),
-    ).toEqual([
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
-      "-i", "inter.mp4",
-      "-vf", "scale=750:-2:flags=lanczos,fps=30,setpts=PTS-STARTPTS",
-      "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-profile:v", "high",
-      "-c:a", "copy", "-movflags", "+faststart", "clip1.mp4",
-    ]);
-  });
-
-  test("audio off (Mute toggle or silent source) -> -an, no -c:a", () => {
-    const args = buildShareMp4Args({ in: "a.mp4", out: "b.mp4", fps: 30, edge: 750, axis: "w", encoder: "libx264", crf: 20, audio: false });
-    expect(args).toContain("-an");
-    expect(args).not.toContain("-c:a");
-  });
-
-  test("portrait axis h scales the height: the longest edge is the target", () => {
-    const args = buildShareMp4Args({ in: "a.mp4", out: "b.mp4", fps: 25, edge: 512, axis: "h", encoder: "libx264", crf: 20, audio: true });
-    expect(args[args.indexOf("-vf") + 1]).toBe("scale=-2:512:flags=lanczos,fps=25,setpts=PTS-STARTPTS");
-  });
-
-  test("nvenc uses constqp (the same quality block as the combo share)", () => {
-    expect(
-      buildShareMp4Args({ in: "inter.mp4", out: "clip1.mp4", fps: 25, edge: 750, axis: "w", encoder: "h264_nvenc", crf: 20, audio: true }),
-    ).toEqual([
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
-      "-i", "inter.mp4",
-      "-vf", "scale=750:-2:flags=lanczos,fps=25,setpts=PTS-STARTPTS",
-      "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "constqp", "-cq", "20", "-profile:v", "high",
-      "-c:a", "copy", "-movflags", "+faststart", "clip1.mp4",
-    ]);
   });
 });
 

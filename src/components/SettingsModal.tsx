@@ -4,8 +4,6 @@ import { useRef, type ReactNode } from "react";
 import { Dialog } from "@/components/Dialog";
 import {
   ANIM_FPS_OPTIONS,
-  ANIM_MAX_EDGE_OPTIONS,
-  ANIM_MAX_MB_OPTIONS,
   FORMAT_OPTIONS,
   MP4_FPS_OPTIONS,
   defaultClipDefaults,
@@ -25,9 +23,8 @@ interface Props {
 
 /** One-line hint under each format pill. */
 const FORMAT_HINTS: Record<Format, string> = {
-  mp4: "H.264 video with audio - the usual choice",
-  gif: "plays anywhere, but heavy for its quality",
-  avif: "AV1: much better quality per byte than GIF, but a slower encode",
+  mp4: "H.264 video with audio - one file under 512 MB",
+  animated: "ONE GIF (longest edge <= 1000 px) in gif/ + ONE animated AVIF in avif/ - AV1 encodes are slow",
 };
 
 /** A titled section with an optional explanatory line, matching the
@@ -111,7 +108,7 @@ export function SettingsModal({ defaults, onChange, onClose }: Props) {
 
         <Section
           title="MP4 video"
-          desc="Source quality matches the source video's bitrate (scaled to the frame rate); manual sets an exact one."
+          desc="Source quality matches the source video's bitrate (scaled to the frame rate); manual sets an exact one. The file stays under 512 MB - a longer clip is re-encoded at a lower bitrate until it fits."
         >
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1.5">
@@ -168,52 +165,22 @@ export function SettingsModal({ defaults, onChange, onClose }: Props) {
         </Section>
 
         <Section
-          title="GIF / AVIF"
-          desc="Each clip exports a full-res original per format, plus one sharable mp4 (with the clip's audio) in sharable/ for sharing (Twitter does not play AVIF, and GIFs come out too big). AV1 encodes are slow - a clip that includes AVIF warns in yellow above 45s and red above 60s."
+          title="Animated"
+          desc="Each clip exports ONE GIF in gif/ (longest edge <= 1000 px, never upscaled) and ONE animated AVIF in avif/ (full resolution), both at this frame rate. AV1 encodes are slow - a clip that includes them warns in yellow above 45s and red above 60s."
         >
-          <div className="grid grid-cols-3 gap-2">
-            <div className="flex flex-col gap-1.5">
-              <span className="label">Frame rate</span>
-              <select
-                className="input w-full"
-                value={defaults.anim.fps}
-                onChange={(e) => set({ anim: { ...defaults.anim, fps: Number(e.target.value) } })}
-              >
-                {ANIM_FPS_OPTIONS.map((f) => (
-                  <option key={f} value={f}>
-                    {f} fps
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="label">Sharable size cap</span>
-              <select
-                className="input w-full"
-                value={defaults.anim.maxMB}
-                onChange={(e) => set({ anim: { ...defaults.anim, maxMB: Number(e.target.value) } })}
-              >
-                {ANIM_MAX_MB_OPTIONS.map((mb) => (
-                  <option key={mb} value={mb}>
-                    {mb} MB
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="label">Sharable max edge</span>
-              <select
-                className="input w-full"
-                value={defaults.anim.maxEdge}
-                onChange={(e) => set({ anim: { ...defaults.anim, maxEdge: Number(e.target.value) } })}
-              >
-                {ANIM_MAX_EDGE_OPTIONS.map((px) => (
-                  <option key={px} value={px}>
-                    {px} px
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="label">Frame rate</span>
+            <select
+              className="input w-full"
+              value={defaults.anim.fps}
+              onChange={(e) => set({ anim: { ...defaults.anim, fps: Number(e.target.value) } })}
+            >
+              {ANIM_FPS_OPTIONS.map((f) => (
+                <option key={f} value={f}>
+                  {f} fps
+                </option>
+              ))}
+            </select>
           </div>
         </Section>
       </div>

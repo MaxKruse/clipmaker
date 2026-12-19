@@ -24,6 +24,23 @@ rotation `angle` (degrees) about its center.
   is what must fit; a frame too small for the 16px minimum at the tilt gets a
   sub-minimum even crop instead of a failing encode).
 
+## Black-bar auto-crop (every cut, on the fly)
+
+Every export analyzes the clip's own range for solid black bars before
+encoding (stage `autocrop`): one decode-only pass runs the clip's crop
+chain followed by `cropdetect=limit=24:round=2` into a null muxer
+(`detectArgs` in lib/blackbar.ts), and the bars the MEDIAN frame reports
+(`stableInsets` - a transient dark frame cannot over-crop; a bar must be
+present in the majority of frames) are cropped out of the export's crop
+(`autoCrop`): with no crop the detected box becomes one; with an
+axis-aligned crop it shrinks in source space. The stored clip crop never
+changes - the adjustment is per-export, and it feeds every stage of the
+job (mp4 encode, intermediate cut, combined part cuts) and the gif's
+edge cap. Tilted crops skip the pass (a bar in the straightened output
+does not map back to a source-space box). A detection that would leave
+less than half the frame on either axis is a misdetection and ignored.
+Combined exports run one detection per part.
+
 ## MP4
 
 Input seek `-ss <start>`, output cut `-t <dur>`, always re-encode.
@@ -44,69 +61,53 @@ the in-point, not the first frame after it.
   of a short clip.
 - After encoding, container+video durations are verified within
   `DURATION_TOLERANCE_FRAMES` (1.5 frames of the OUTPUT fps - the one
-  constant shared with the sharable check in `runner.ts`); one retry; a
+  constant shared with the preview check in `runner.ts`); one retry; a
   second miss becomes a `job.warning` (the file is kept).
+- The mp4 tier is ONE file under `MP4_MAX_MB` (512MB), at the export
+  dir root: when the encode lands over the cap it is re-encoded at the
+  bitrate the measured size implies (`capKbit` in bitrate.ts - file size
+  scales with bitrate, plus a 5% margin for VBR peaks and the audio),
+  up to three passes (stage `mp4-shrink`); a clip that cannot fit even
+  at the 250k floor fails the job with a clear error.
 
-## Animated tiers (never gif/avif-from-VOD)
+## Animated tier (never gif/avif-from-VOD)
 
-One shared full-res intermediate mp4 is cut first at the clip's frame
-(same floored start as the MP4, crop applied, at `anim.fps`, with the
-clip's audio as aac 192k/48k - a silent source just has no audio
-stream - and the clip's fade baked into the cut when it is on, so every
-animated tier carries it) and feeds every animated tier. Its `-vf`
-chain ends with `setpts=PTS-STARTPTS` (the pattern every builder that
-re-times from a seeked source uses): a `-ss` fast seek can leave the
-first decoded frame off the fps
-grid (e.g. at 1/30s), and the AVIF muxer anchors BOTH the sequence and
-its loop edit list to the first frame's pts - an off-grid start makes
-it write one frame too many and a too-long elst, which glitches
-looping in edit-list-respecting viewers. Each clip with
-gif and/or avif selected produces:
+The "animated" format option produces ONE gif and ONE animated avif per
+clip, always together, in their own subfolders - no duplicates, no
+sharable copy. One shared full-res intermediate mp4 is cut first at the
+clip's frame (same floored start as the MP4, crop applied - including
+the black-bar adjustment - at `anim.fps`, VIDEO ONLY: the gif format
+holds no audio and the avif encode is `-an`, so nothing downstream of
+the cut ever reads an audio stream - and the clip's fade baked into the
+cut when it is on, so both tiers carry it). Its `-vf` chain ends with
+`setpts=PTS-STARTPTS` (the pattern every builder that re-times from a
+seeked source uses): a `-ss` fast seek can leave the first decoded
+frame off the fps grid (e.g. at 1/30s), and the AVIF muxer anchors BOTH
+the sequence and its loop edit list to the first frame's pts - an
+off-grid start makes it write one frame too many and a too-long elst,
+which glitches looping in edit-list-respecting viewers. The clip
+produces:
 
-- **full** tier per selected format: full resolution (crop size if
-  cropped, else source size) at `anim.fps`, uncapped, at the export dir
-  root;
-- **sharable** tier: ONE mp4 per clip carrying the clip's audio
-  (Twitter does not play AVIF, and the GIFs come out too big) - the
-  intermediate's longest edge scaled to `anim.maxEdge` (`sharableCap`
-  picks the axis, so a portrait crop scales the height), at `anim.fps`,
-  capped at `anim.maxMB`, in `sharable/`. It is named like the clip's
-  mp4 (`clipN[-note].mp4`), so
-  the tier chip in the export modal is what tells the two apart.
+- ONE gif in `gif/`: the frame's longest edge capped at `GIF_MAX_EDGE`
+  (1000px, `edgeCap` in ladder.ts - never upscaled, and a portrait
+  frame scales its height), at `gifSafeFps(anim.fps)`;
+- ONE avif in `avif/`: the cut's full resolution at crf30, no cap.
 
-### GIF (full tier)
+### GIF
 
 Shared `palettegen` from the full-res cut (256 colors,
-`stats_mode=full`); one stage-3 encode at full size, no cap, at
+`stats_mode=full`); one stage-3 encode at the capped edge, at
 `gifSafeFps(anim.fps)` - GIF delays are whole centiseconds and
 ffmpeg writes `round(100/fps)` of them: when that rounds the delay
 DOWN (30fps -> 3.33cs -> 3cs) the gif plays FASTER than requested
-(33.3fps, 0.9s instead of 1.0s), so the GIF tier snaps to the nearest
+(33.3fps, 0.9s instead of 1.0s), so the gif tier snaps to the nearest
 rate the format can hold (30 -> 25fps; rates ffmpeg already rounds up
 - 15, 60 - or that divide evenly - 20, 25 - pass through unchanged).
-The intermediate and AVIF tiers keep the exact `anim.fps`; the sharable
-ladder steps fps down (x5/6) on lower rungs (its top rung uses it).
+The intermediate and the AVIF tier keep the exact `anim.fps`.
 
-### AVIF (full tier)
+### AVIF
 
-One crf30 encode at full size, no cap.
-
-### Sharable mp4
-
-The quality rung ladder (`buildLadder`, the same ping-pong edge x fps
-grid as before: each edge step - maxEdge x 1.0, .75, .625, .5, .375,
-.25, even-floored, capped at the full tier's longest edge via
-`sharableCap` and scaled on that axis so it never upscales - is tried at
-anim.fps and then at 5/6 x anim.fps, deduped) is walked top-down: each
-rung is the intermediate scaled to the rung's edge at the rung's fps,
-encoded quality-based at crf20 (x264 slow, or nvenc **constqp** cq20 -
-this nvenc build has no `crf` rc value) so a smaller rung is a smaller
-file, the clip's audio copied from the intermediate (`-c:a copy`;
-`-an` when Muted or the source has no audio), `+faststart`. The first
-rung whose file is <= maxMB
-wins; an emergency 0.1875-edge rung at the stepped fps is tried last; if
-it still exceeds the cap the job fails. Duration verify uses the winning
-rung's fps (sharable check = warn, not retry).
+One crf30 encode at the cut's full resolution, no cap.
 
 ## Combined MP4 (compilations)
 
@@ -114,13 +115,15 @@ MP4 ONLY - a same-name group is ONE job producing ONE mp4 file, never
 gif/avif. This job is IN ADDITION to the parts' individual exports,
 which the export route always enqueues.
 
-Per part (stage `combo-cut`), a segment `tmp/seg-i.mp4` is cut at the
-part's floored frame with `buildComboCutArgs`: crop (if any) then
+Every part first runs its own black-bar detection pass (stage
+`autocrop`, one per part), then (stage `combo-cut`) a segment
+`tmp/seg-i.mp4` is cut at the part's floored frame with
+`buildComboCutArgs`: the black-bar-adjusted crop (if any) then
 scale/pad to the group's target size (`comboTarget` = the LARGEST clip's
-crop-or-source size, by area - ties: list order - so the biggest part
-keeps its own frame and every part lands in the same size; same-aspect
-parts scale to fill it, different-aspect parts are centered with
-letterbox/pillarbox padding), `fps=N`, `fade=in`/`fade=out` over
+adjusted crop-or-source size, by area - ties: list order - so the
+biggest part keeps its own frame and every part lands in the same size;
+same-aspect parts scale to fill it, different-aspect parts are centered
+with letterbox/pillarbox padding), `fps=N`, `fade=in`/`fade=out` over
 `comboFade(dur) = min(0.5s, dur/2)`, `setpts=PTS-STARTPTS`, libx264
 ultrafast crf14 (segments must concat frame-accurate). Audio is per
 part: source audio with matching `afade` in/out (48kHz AAC), a silent

@@ -64,6 +64,7 @@ function JobRow({
   onCancel,
   onRetry,
   onOpenFolder,
+  onShowLog,
 }: {
   job: Job;
   onCancel?: (id: string) => void;
@@ -71,6 +72,8 @@ function JobRow({
   onRetry?: (job: Job) => void;
   /** Open the video's export folder in the OS file manager. */
   onOpenFolder?: (videoId: string) => void;
+  /** Open the terminal log filtered to this job. */
+  onShowLog?: (job: Job) => void;
 }) {
   const active = job.status === "queued" || job.status === "running";
   // A user cancel is a deliberate "stop"; retrying it would undo the choice.
@@ -93,6 +96,15 @@ function JobRow({
         {!active && retryable && onRetry && (
           <button className="btn btn-sm" onClick={() => onRetry(job)}>
             retry
+          </button>
+        )}
+        {onShowLog && (
+          <button
+            className="btn btn-sm"
+            title="open the terminal log filtered to this job"
+            onClick={() => onShowLog(job)}
+          >
+            log
           </button>
         )}
         <StatusChip job={job} />
@@ -157,6 +169,8 @@ interface Props {
   onRetry?: (job: Job) => void;
   /** Open a video's export folder in the OS file manager. */
   onOpenFolder?: (videoId: string) => void;
+  /** Open the terminal log filtered to one job (the row's "log" button). */
+  onShowLog?: (job: Job) => void;
 }
 
 /**
@@ -164,7 +178,7 @@ interface Props {
  * running (spinner, per-clip progress bars, stage text, overall bar) and
  * stays open with the finished outputs until the user closes it.
  */
-export function ExportModal({ jobs, onDismiss, onClear, onCancel, onRetry, onOpenFolder }: Props) {
+export function ExportModal({ jobs, onDismiss, onClear, onCancel, onRetry, onOpenFolder, onShowLog }: Props) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   if (jobs.length === 0) return null;
@@ -234,7 +248,14 @@ export function ExportModal({ jobs, onDismiss, onClear, onCancel, onRetry, onOpe
               </span>
             )}
             {batch.map((j) => (
-              <JobRow key={j.id} job={j} onCancel={onCancel} onRetry={onRetry} onOpenFolder={onOpenFolder} />
+              <JobRow
+                key={j.id}
+                job={j}
+                onCancel={onCancel}
+                onRetry={onRetry}
+                onOpenFolder={onOpenFolder}
+                onShowLog={onShowLog}
+              />
             ))}
           </div>
         ))}

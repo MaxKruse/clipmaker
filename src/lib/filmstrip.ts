@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { findBin, run } from "./ffmpeg";
 import { safeVideoId } from "./jobFiles";
+import { log } from "./logstore";
 import type { VideoInfo } from "./types";
 
 // ---- Pure, unit-tested -------------------------------------------------
@@ -113,7 +114,7 @@ function extractThumb(video: VideoInfo, t: number): Promise<void> {
     "-q:v", "5",
     "-y", thumbPath(video.id, t),
   ];
-  return run(findBin("ffmpeg"), args, 30_000).then(() => undefined);
+  return run(findBin("ffmpeg"), args, 30_000, `filmstrip:${video.id}`).then(() => undefined);
 }
 
 /** Run fn over items with at most `limit` in flight. */
@@ -142,6 +143,7 @@ function presentCount(video: VideoInfo): number {
  * already on disk are skipped, so a partial run finishes the rest.
  */
 function startGeneration(video: VideoInfo, st: FilmstripState): void {
+  const src = `filmstrip:${video.id}`;
   const missing = filmstripPlan(video.duration).times.filter((t) => !fs.existsSync(thumbPath(video.id, t)));
   if (missing.length === 0) {
     st.done = st.total;
@@ -149,12 +151,23 @@ function startGeneration(video: VideoInfo, st: FilmstripState): void {
     return;
   }
   st.attempts += 1;
-  st.promise = pool(missing, 6, (t) => extractThumb(video, t).catch(() => undefined)).then(() => {
-    st.done = presentCount(video);
-    st.ready = st.done === st.total || st.attempts >= MAX_GENERATION_ATTEMPTS;
-  }).finally(() => {
-    st.promise = null;
-  });
+  log(src, "info", `generating ${missing.length} thumbnails (attempt ${st.attempts}/${MAX_GENERATION_ATTEMPTS})`);
+  st.promise = pool(missing, 6, (t) =>
+    extractThumb(video, t).catch((e) =>
+      log(src, "error", `thumbnail at ${t}s failed: ${e instanceof Error ? e.message : String(e)}`),
+    ),
+  )
+    .then(() => {
+      st.done = presentCount(video);
+      st.ready = st.done === st.total || st.attempts >= MAX_GENERATION_ATTEMPTS;
+      if (st.done === st.total) log(src, "ok", `ready (${st.done}/${st.total} frames)`);
+      else if (st.attempts >= MAX_GENERATION_ATTEMPTS)
+        log(src, "warn", `incomplete (${st.done}/${st.total} frames) - giving up`);
+      else log(src, "info", `incomplete (${st.done}/${st.total} frames) - the next poll retries`);
+    })
+    .finally(() => {
+      st.promise = null;
+    });
 }
 
 /**

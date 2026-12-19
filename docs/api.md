@@ -58,6 +58,13 @@ ffmpeg spawner, the export-dir path rule) live in AGENTS.md.
   compilation export (see the recipe above); `clipNo` = the group's
   first clip's queue position. Requested singletons are skipped - their
   solo job above already covers them.
+- `GET /api/logs` - the server's terminal log: `{ lines }`, oldest
+  first, capped at `limit` (default 500, max 2000). `?src=` filters to
+  one source and everything below it (`job` matches every `job:<id>`
+  line, `job:<id>` only that job; the sources are `server`, `ffmpeg`,
+  `ingest`, `filmstrip:<videoId>`, `job:<jobId>`). The log itself is
+  `.data/logs.log` (append-only JSONL, capped, oldest lines dropped;
+  see lib/logstore.ts). The terminal modal polls this while open.
 - `GET /api/jobs` (newest batch first, clip order within a batch),
   `DELETE /api/jobs` (clear finished),
   `DELETE /api/jobs/[id]` - cancel one queued/running job: sets the
@@ -66,10 +73,12 @@ ffmpeg spawner, the export-dir path rule) live in AGENTS.md.
   (which removes its `.tmp/<id>/`; a queued job never created one).
   Returns `{ok: true, cancelled}` - `cancelled: false` when the job
   was already settled; 404 for an unknown id.
-  `GET /api/jobs/[id]/file?k=mp4|gif|avif&t=full|sharable|preview` (attachment
-  download; `k` picks the kind, `t` the tier - a link without `t`
-  keeps the first match; content-type per extension - `video/mp4`,
-  `image/gif`, `image/avif`; the filename header is the basename, so
-  sharable outputs with a relative `name` download cleanly). The file
-  is resolved through `outputPath` (out/<videoId>/ plus the dated
-  subfolder when the id carries one).
+  - `GET /api/jobs/[id]/file?k=mp4|gif|avif&t=...` (attachment
+  download; `k` picks the kind, `t` the tier - a combined job carries
+  `full`/`preview`, legacy rows may carry `sharable`, single-clip rows
+  carry one file per kind and no tier; a link without `t` keeps the
+  first match; content-type per extension - `video/mp4`, `image/gif`,
+  `image/avif`; the filename header is the basename, so outputs with a
+  relative `name` (gif/, avif/, Compilations/...) download cleanly).
+  The file is resolved through `outputPath` (out/<videoId>/ plus the
+  dated subfolder when the id carries one).

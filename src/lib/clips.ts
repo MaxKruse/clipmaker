@@ -1,5 +1,19 @@
 import { normalizeCrop } from "./crop";
-import { ANIM_FPS_OPTIONS, ANIM_MAX_EDGE_OPTIONS, ANIM_MAX_MB_OPTIONS, FORMAT_OPTIONS, MIN_CLIP_SECONDS, MP4_FPS_OPTIONS, defaultClipDefaults, newId, type ClipDefaults, type ClipSpec, type Format } from "./types";
+import { ANIM_FPS_OPTIONS, FORMAT_OPTIONS, MIN_CLIP_SECONDS, MP4_FPS_OPTIONS, defaultClipDefaults, newId, type ClipDefaults, type ClipSpec, type Format } from "./types";
+
+/** Normalize an untrusted format list into Format[]: the legacy gif and
+ * avif entries migrate to "animated" (the two file kinds are one option
+ * now), unknown entries drop, duplicates collapse, first-seen order is
+ * kept. */
+function toFormatList(raw: unknown): Format[] {
+  const out: Format[] = [];
+  for (const f of Array.isArray(raw) ? raw : []) {
+    const mapped: Format = f === "gif" || f === "avif" ? "animated" : (f as Format);
+    if (!FORMAT_OPTIONS.includes(mapped) || out.includes(mapped)) continue;
+    out.push(mapped);
+  }
+  return out;
+}
 
 /** Sanitize an untrusted clip (JSON from the client) into a ClipSpec.
  * Throws with a human-readable message when the clip is unusable. */
@@ -17,19 +31,19 @@ export function toClip(raw: unknown, v: { duration: number; width: number; heigh
   end = Math.min(end, v.duration + 0.5);
   if (end - start < MIN_CLIP_SECONDS)
     throw new Error(`clip must be at least ${MIN_CLIP_SECONDS}s long`);
-  const formats = (Array.isArray(r.formats) ? r.formats : []).filter((f: unknown) => FORMAT_OPTIONS.includes(f as Format));
+  const formats = toFormatList(r.formats);
   if (formats.length === 0) throw new Error("pick at least one format");
   const fps = MP4_FPS_OPTIONS.includes(Number(r.fps)) ? Number(r.fps) : 60;
   const quality = {
     mode: r?.quality?.mode === "manual" ? ("manual" as const) : ("source" as const),
     kbit: Math.max(250, Math.round(Number(r?.quality?.kbit) || 0)),
   };
-  // r.gif is the pre-avif key for the same options (old project files).
+  // r.gif is the pre-anim key for the same options (old project files).
+  // The legacy maxMB/maxEdge knobs are gone: the gif tier is capped by
+  // GIF_MAX_EDGE and the mp4 tier by MP4_MAX_MB, both fixed.
   const animRaw = r?.anim ?? r?.gif;
   const anim = {
     fps: ANIM_FPS_OPTIONS.includes(Number(animRaw?.fps)) ? Number(animRaw.fps) : 30,
-    maxMB: ANIM_MAX_MB_OPTIONS.includes(Number(animRaw?.maxMB)) ? Number(animRaw.maxMB) : 48,
-    maxEdge: ANIM_MAX_EDGE_OPTIONS.includes(Number(animRaw?.maxEdge)) ? Number(animRaw.maxEdge) : 1000,
   };
   const crop = r?.crop && typeof r.crop === "object" ? normalizeCrop(v.width, v.height, r.crop) : null;
   return {
@@ -53,9 +67,7 @@ export function toClip(raw: unknown, v: { duration: number; width: number; heigh
 export function toDefaults(raw: unknown): ClipDefaults {
   const r = (raw ?? {}) as Record<string, any>;
   const d = defaultClipDefaults();
-  const formats = (Array.isArray(r.formats) ? r.formats : []).filter((f: unknown) =>
-    FORMAT_OPTIONS.includes(f as Format),
-  );
+  const formats = toFormatList(r.formats);
   const mode: "source" | "manual" = r?.quality?.mode === "manual" ? "manual" : "source";
   const kbit = Math.round(Number(r?.quality?.kbit) || 0);
   return {
@@ -66,8 +78,6 @@ export function toDefaults(raw: unknown): ClipDefaults {
     quality: { mode, kbit: mode === "manual" ? Math.max(250, kbit) : kbit },
     anim: {
       fps: ANIM_FPS_OPTIONS.includes(Number(r?.anim?.fps)) ? Number(r.anim.fps) : d.anim.fps,
-      maxMB: ANIM_MAX_MB_OPTIONS.includes(Number(r?.anim?.maxMB)) ? Number(r.anim.maxMB) : d.anim.maxMB,
-      maxEdge: ANIM_MAX_EDGE_OPTIONS.includes(Number(r?.anim?.maxEdge)) ? Number(r.anim.maxEdge) : d.anim.maxEdge,
     },
   };
 }

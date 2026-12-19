@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { avifDurationLevel, avifWarningText } from "@/lib/avif";
 import { resolveSourceKbit, targetVideoKbit } from "@/lib/bitrate";
 import { formatTime, parseTime } from "@/lib/times";
-import { ANIM_FPS_OPTIONS, ANIM_MAX_EDGE_OPTIONS, ANIM_MAX_MB_OPTIONS, FORMAT_OPTIONS, MIN_CLIP_SECONDS, MP4_FPS_OPTIONS, toggleFormatIn, type ClipSpec, type Format, type VideoInfo } from "@/lib/types";
+import { ANIM_FPS_OPTIONS, FORMAT_OPTIONS, MIN_CLIP_SECONDS, MP4_FPS_OPTIONS, toggleFormatIn, type ClipSpec, type Format, type VideoInfo } from "@/lib/types";
 import type { Aspect } from "@/lib/crop";
 
 function TimeInput({ value, onCommit }: { value: number; onCommit: (t: number) => void }) {
@@ -102,7 +102,7 @@ export function OptionsPanel({
   const srcKbit = resolveSourceKbit(video);
   const autoKbit = targetVideoKbit(srcKbit, video.fps, draft.fps);
   // AVIF encodes are slow: flag long ones (yellow above 45s, red above 60s).
-  const avifLevel = draft.formats.includes("avif") ? avifDurationLevel(draft.end - draft.start) : "none";
+  const avifLevel = draft.formats.includes("animated") ? avifDurationLevel(draft.end - draft.start) : "none";
 
   const pill = (on: boolean) =>
     on
@@ -153,10 +153,8 @@ export function OptionsPanel({
               className={pill(draft.formats.includes(f))}
               title={
                 f === "mp4"
-                  ? "H.264 video with audio - the default"
-                  : f === "gif"
-                    ? "GIF: plays anywhere, but heavy for its quality"
-                    : "animated AVIF (AV1): much better quality per byte than GIF, but a slower encode"
+                  ? "H.264 video with audio - one file, capped at 512 MB"
+                  : "ONE GIF (longest edge <= 1000 px) in gif/ + ONE animated AVIF in avif/ - AV1 encodes are slow"
               }
               onClick={() => toggleFormat(f)}
             >
@@ -239,57 +237,31 @@ export function OptionsPanel({
         </Collapsible>
       )}
 
-      {(draft.formats.includes("gif") || draft.formats.includes("avif")) && (
+      {draft.formats.includes("animated") && (
         <Collapsible
-          title="GIF / AVIF"
-          summary={`${draft.anim.fps} fps · ${draft.anim.maxMB} MB cap · ${draft.anim.maxEdge} px`}
+          title="Animated"
+          summary={`${draft.anim.fps} fps`}
         >
           <p className="text-xs leading-relaxed text-muted">
-            Each clip exports a full-res original per format, plus ONE mp4 in{" "}
-            <span className="font-mono">sharable/</span> for sharing (with the clip's audio; Twitter does not play AVIF, and GIFs come out too big).
+            Each clip exports ONE GIF in <span className="font-mono">gif/</span> (longest edge &lt;= 1000 px, never upscaled) and ONE animated AVIF in{" "}
+            <span className="font-mono">avif/</span> (full resolution), both at this frame rate.
           </p>
           {avifLevel !== "none" && (
             <p className={avifLevel === "danger" ? "text-xs leading-relaxed text-danger" : "text-xs leading-relaxed text-warn"}>
               {avifWarningText(avifLevel, draft.end - draft.start)}.
             </p>
           )}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="flex flex-col gap-1.5">
-              <span className="label">Frame rate</span>
-              <select
-                className="input w-full"
-                value={draft.anim.fps}
-                onChange={(e) => onChange({ anim: { ...draft.anim, fps: Number(e.target.value) } })}
-              >
-                {ANIM_FPS_OPTIONS.map((f) => (
-                  <option key={f} value={f}>{f} fps</option>
-                ))}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="label">Sharable size cap</span>
-              <select
-                className="input w-full"
-                value={draft.anim.maxMB}
-                onChange={(e) => onChange({ anim: { ...draft.anim, maxMB: Number(e.target.value) } })}
-              >
-                {ANIM_MAX_MB_OPTIONS.map((mb) => (
-                  <option key={mb} value={mb}>{mb} MB</option>
-                ))}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="label">Sharable max edge</span>
-              <select
-                className="input w-full"
-                value={draft.anim.maxEdge}
-                onChange={(e) => onChange({ anim: { ...draft.anim, maxEdge: Number(e.target.value) } })}
-              >
-                {ANIM_MAX_EDGE_OPTIONS.map((px) => (
-                  <option key={px} value={px}>{px} px</option>
-                ))}
-              </select>
-            </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="label">Frame rate</span>
+            <select
+              className="input w-full"
+              value={draft.anim.fps}
+              onChange={(e) => onChange({ anim: { ...draft.anim, fps: Number(e.target.value) } })}
+            >
+              {ANIM_FPS_OPTIONS.map((f) => (
+                <option key={f} value={f}>{f} fps</option>
+              ))}
+            </select>
           </div>
         </Collapsible>
       )}

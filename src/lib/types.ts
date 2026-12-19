@@ -1,10 +1,13 @@
 import type { CropBox } from "./crop";
 import type { JobStage } from "./stages";
 
-export type Format = "mp4" | "gif" | "avif";
+/** A clip's export option: "mp4" (one size-capped H.264 file) or
+ * "animated" (ONE gif + ONE animated avif, always together). The gif and
+ * avif file kinds below are what the animated option produces. */
+export type Format = "mp4" | "animated";
 
 /** Selectable values, shared by the clip validator and the options panel. */
-export const FORMAT_OPTIONS: Format[] = ["mp4", "gif", "avif"];
+export const FORMAT_OPTIONS: Format[] = ["mp4", "animated"];
 
 /** Toggle a format in a format list, keeping at least one format.
  * Returns null when the list cannot change (removing the last format). */
@@ -16,10 +19,20 @@ export function toggleFormatIn(formats: Format[], f: Format): Format[] | null {
   return [...formats, f];
 }
 
+/** A finished output's file kind: the animated option produces gif AND
+ * avif files, the mp4 option an mp4. */
+export type OutputKind = "mp4" | "gif" | "avif";
+
+/** Size cap of a clip's mp4, in MB: the encode walks its bitrate down
+ * until the file lands under it (the runner's mp4 tier). */
+export const MP4_MAX_MB = 512;
+
+/** Longest-edge cap of a clip's gif, in px: the gif tier never exceeds
+ * it and never upscales a smaller frame (the runner's gif tier). */
+export const GIF_MAX_EDGE = 1000;
+
 export const MP4_FPS_OPTIONS = [25, 30, 60];
 export const ANIM_FPS_OPTIONS = [15, 20, 25, 30, 60];
-export const ANIM_MAX_MB_OPTIONS = [10, 25, 48];
-export const ANIM_MAX_EDGE_OPTIONS = [256, 512, 768, 1000, 1280, 1440];
 
 export interface VideoInfo {
   id: string;
@@ -37,13 +50,10 @@ export interface VideoInfo {
   sizeBytes: number;
 }
 
-/** Animated export options: GIF and AVIF share the same knobs, and they
- * also drive the clip's sharable mp4 (its fps, size cap, and max edge). */
+/** Animated export options: the frame rate of the shared intermediate cut
+ * that feeds the gif and the avif (both tiers run at it). */
 export interface AnimOpts {
-  /** Frame rate of the shared intermediate cut and both tiers. */
   fps: number;
-  maxMB: number;
-  maxEdge: number;
 }
 
 export interface QualityOpts {
@@ -67,12 +77,11 @@ export interface ClipDefaults {
 
 export function defaultClipDefaults(): ClipDefaults {
   return {
-    // mp4 + avif are the defaults; gif is the opt-in fallback.
-    formats: ["mp4", "avif"],
+    formats: ["mp4", "animated"],
     audio: true,
     fps: 60,
     quality: { mode: "source", kbit: 0 },
-    anim: { fps: 30, maxMB: 48, maxEdge: 1000 },
+    anim: { fps: 30 },
   };
 }
 
@@ -80,7 +89,7 @@ export function defaultClipDefaults(): ClipDefaults {
  * settings modal shows it as a live line so what a new clip picks up
  * reads at a glance. Format list first, then the settings that apply
  * to the selected formats (no MP4 part without mp4, no GIF/AVIF part
- * without gif/avif). */
+ * without animated). */
 export function defaultsSummary(d: ClipDefaults): string {
   const parts = [
     d.formats.map((f) => f.toUpperCase()).join("+"),
@@ -89,8 +98,8 @@ export function defaultsSummary(d: ClipDefaults): string {
   if (d.formats.includes("mp4")) {
     parts.push(`MP4 ${d.fps} fps (${d.quality.mode === "source" ? "source" : `${d.quality.kbit} kbit`})`);
   }
-  if (d.formats.includes("gif") || d.formats.includes("avif")) {
-    parts.push(`GIF/AVIF ${d.anim.fps} fps (${d.anim.maxMB} MB cap, ${d.anim.maxEdge} px)`);
+  if (d.formats.includes("animated")) {
+    parts.push(`GIF/AVIF ${d.anim.fps} fps`);
   }
   return parts.join(" · ");
 }
@@ -117,18 +126,20 @@ export interface ClipSpec {
 }
 
 export interface JobOutput {
-  kind: Format;
+  kind: OutputKind;
   /**
-   * Path relative to out/<videoId>/; a clip's sharable tier sits in
-   * sharable/, compilation files in Compilations/, their previews in
-   * Compilations/Preview/.
+   * Path relative to out/<videoId>/; animated files sit in gif/ and
+   * avif/, compilation files in Compilations/, their previews in
+   * Compilations/Preview/. Legacy rows may carry sharable/... names.
    */
   name: string;
   size: number;
   /**
-   * "full" = full-quality/full-res original, "sharable" = a clip's
-   * size-capped mp4, "preview" = a compilation's
-   * middle-sections file.
+   * Tier label. Combined jobs keep it (their TWO mp4 outputs - the
+   * compilation "full" and the middle-sections "preview" - are told
+   * apart by it on download); legacy rows carry it too ("sharable" =
+   * the old size-capped clip mp4). Single-clip jobs carry none: every
+   * format is exactly one file.
    */
   tier?: "full" | "sharable" | "preview";
 }

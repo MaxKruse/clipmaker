@@ -11,10 +11,10 @@ import {
   buildGifStage3Args,
   gifSafeFps,
   buildMp4Args,
-  buildShareMp4Args,
   type Mp4Encoder,
 } from "./args";
-import { resolveOutKbit } from "./bitrate";
+import { autoCrop, cropInsets, detectArgs, parseCropDetect } from "./blackbar";
+import { capKbit, resolveOutKbit } from "./bitrate";
 import {
   comboDuration,
   comboFade,
@@ -31,26 +31,22 @@ import {
   findBin,
   nvencAvailable,
   once,
+  run,
   runProgress,
   streamDurations,
   type FfmpegHandle,
 } from "./ffmpeg";
-import {
-  buildLadder,
-  emergencyRung,
-  evenFloor,
-  longAxis,
-  sharableCap,
-  type LongAxis,
-  type Rung,
-} from "./ladder";
+import { edgeCap, longAxis, type Rung } from "./ladder";
+import { humanSize } from "./human";
 import { appendWarning } from "./jobs";
+import { log } from "./logstore";
 import { clipFileName, combinedFileName, previewFileName } from "./names";
 import { exportDir, saveTimestampsMirror } from "./jobFiles";
 import { OUT_DIR, store, TMP_DIR } from "./store";
-import type { JobStage } from "./stages";
-import { frameAt } from "./times";
-import { CANCELLED_ERROR, type Job, type VideoInfo } from "./types";
+import { stageText, type JobStage } from "./stages";
+import { formatClipTime, frameAt } from "./times";
+import { CANCELLED_ERROR, GIF_MAX_EDGE, MP4_MAX_MB, type Job, type VideoInfo } from "./types";
+import type { CropBox } from "./crop";
 
 // Bounded pool: up to CONCURRENCY exports run at once. NVENC handles
 // several concurrent GPU encodes, and on a CPU-only box parallel jobs
@@ -74,12 +70,30 @@ const encodeTimeout = (sec: number) => Math.max(60_000, Math.ceil(sec * 120_000)
  * How far an encoded duration may miss the request before it counts as a
  * miss (in frames of the OUTPUT fps): up to this many frames is codec/
  * container rounding, not a wrong cut. The one tolerance shared by the
- * full-tier check (which retries) and the sharable check (which warns).
+ * mp4/combined checks (which retry) and the preview check (which warns).
  */
 const DURATION_TOLERANCE_FRAMES = 1.5;
 
 /** Bytes in a megabyte - the size-cap conversions in one place. */
 const MB = 1024 * 1024;
+
+/** The terminal-log source of a job: every job line is filterable by it. */
+const jobSrc = (job: Job) => `job:${job.id}`;
+
+/**
+ * Set a job's pipeline stage AND log it: the terminal shows the same walk
+ * the export modal renders (stageText is the one wording home).
+ */
+function setStage(job: Job, s: JobStage): void {
+  job.stage = s;
+  log(jobSrc(job), "info", stageText(s));
+}
+
+/** Append a job warning AND log it (warnings are the job's yellow line). */
+function warnJob(job: Job, msg: string): void {
+  appendWarning(job, msg);
+  log(jobSrc(job), "warn", msg);
+}
 
 /**
  * Run a tracked encode: registers the job's kill handle (so cancelJob can
@@ -87,7 +101,7 @@ const MB = 1024 * 1024;
  * completion like the old `await runProgress(...)`.
  */
 function runTracked(job: Job, bin: string, args: string[], dur: number): Promise<void> {
-  const h = runProgress(bin, args, dur, makePctSink(job), encodeTimeout(dur));
+  const h = runProgress(bin, args, dur, makePctSink(job), encodeTimeout(dur), jobSrc(job));
   handles.set(job.id, h);
   return h.promise;
 }
@@ -110,12 +124,14 @@ export function cancelJob(id: string): boolean {
     job.stage = null;
     job.error = CANCELLED_ERROR;
     store.updateJob(job);
+    log(jobSrc(job), "warn", "cancel requested (queued)");
     return true;
   }
   const inFlight = [...running].find((j) => j.id === id);
   if (inFlight && inFlight.status === "running") {
     cancelled.add(id);
     handles.get(id)?.kill();
+    log(jobSrc(inFlight), "warn", "cancel requested (running)");
     return true;
   }
   return false;
@@ -141,6 +157,13 @@ export const pickEncoder = once(async (): Promise<Mp4Encoder> =>
 export function enqueue(job: Job) {
   store.addJob(job);
   queue.push(job);
+  log(
+    jobSrc(job),
+    "info",
+    job.clips
+      ? `queued · combined export (${job.clips.length} parts)`
+      : `queued · clip #${job.clipNo} "${job.clip.note || "unnamed"}"`,
+  );
   void pump();
 }
 
@@ -159,7 +182,7 @@ async function startJob(job: Job) {
   try {
     job.status = "running";
     job.pct = 0;
-    job.stage = { id: "starting" };
+    setStage(job, { id: "starting" });
     store.updateJob(job);
     await runJob(job);
     // A cancel that landed after the last stage but before this settle
@@ -176,6 +199,13 @@ async function startJob(job: Job) {
     }
     job.status = "done";
     job.pct = 1;
+    log(
+      jobSrc(job),
+      "ok",
+      job.outputs.length
+        ? `done · ${job.outputs.map((o) => `${o.name} (${humanSize(o.size)})`).join(", ")}`
+        : "done",
+    );
   } catch (e) {
     job.status = "error";
     job.error =
@@ -184,6 +214,7 @@ async function startJob(job: Job) {
         : e instanceof Error
           ? e.message
           : String(e);
+    log(jobSrc(job), cancelled.has(job.id) || e instanceof CancelledError ? "warn" : "error", job.error);
   } finally {
     cancelled.delete(job.id);
     handles.delete(job.id);
@@ -218,39 +249,91 @@ async function runJob(job: Job) {
   const outDir = exportDir(OUT_DIR, job.videoId);
   fs.mkdirSync(outDir, { recursive: true });
   if (job.clips && job.clips.length > 1) {
+    log(jobSrc(job), "info", `combined: ${job.clips.length} parts -> Compilations/`);
     await runCombined(video, job, tmp, outDir);
     return;
   }
-  if (job.clip.formats.includes("mp4")) await encodeMp4(video, job, outDir);
-  const wantsGif = job.clip.formats.includes("gif");
-  const wantsAvif = job.clip.formats.includes("avif");
-  if (wantsGif || wantsAvif) {
-    // One full-res temp cut at the anim fps feeds the sharable and the
-    // full tiers (never gif/avif straight from the VOD); cut once when
-    // both are requested.
-    const inter = path.join(tmp, "inter.mp4");
-    await cutIntermediate(video, job, inter);
-    // The sharable tier is ONE mp4 per clip carrying the clip's audio
-    // (Twitter does not play AVIF, and the GIFs come out too big) -
-    // encoded before the slow full tiers so a cap miss fails fast.
-    await encodeShareMp4(video, job, inter, tmp, outDir);
-    if (wantsGif) await encodeGif(video, job, inter, tmp, outDir);
-    if (wantsAvif) await encodeAvif(video, job, inter, tmp, outDir);
-  }
-}
-
-/** Stage 1: the temp FULL-RES mp4 cut straight from the source, at the anim fps. */
-async function cutIntermediate(video: VideoInfo, job: Job, inter: string) {
   const clip = job.clip;
   const start = frameAt(clip.start, video.fps);
   const dur = clip.end - start;
+  log(
+    jobSrc(job),
+    "info",
+    `clip #${job.clipNo} "${clip.note || "unnamed"}" ${formatClipTime(start)} - ${formatClipTime(clip.end)} · ${clip.formats.join("+")}`,
+  );
+  // Black-bar auto-crop: one decode-only pass over the clip's own range
+  // before any encode; solid black borders are cropped out of the export
+  // on the fly (the stored clip crop never changes).
+  const crop = await detectAutoCrop(video, job, clip.crop, start, dur, `clip #${job.clipNo}`);
+  if (clip.formats.includes("mp4")) await encodeMp4(video, job, outDir, crop, start, dur);
+  if (clip.formats.includes("animated")) {
+    // One full-res temp cut at the anim fps feeds the gif and the avif
+    // (never gif/avif straight from the VOD).
+    const inter = path.join(tmp, "inter.mp4");
+    await cutIntermediate(video, job, inter, crop, start, dur);
+    await encodeGif(video, job, inter, tmp, outDir, crop);
+    await encodeAvif(video, job, inter, tmp, outDir);
+  }
+}
+
+/**
+ * Black-bar auto-crop: one decode-only pass over the clip's range (its
+ * crop chain + cropdetect, no encode) and the black borders the median
+ * frame reports are cropped out of the EXPORT's crop on the fly - the
+ * stored clip crop never changes. Tilted crops skip the pass (a border in
+ * the straightened output does not map back to a source-space box).
+ * Returns the crop to encode with: the adjusted box, or the clip's own.
+ */
+async function detectAutoCrop(
+  video: VideoInfo,
+  job: Job,
+  crop: CropBox | null,
+  start: number,
+  dur: number,
+  label: string,
+): Promise<CropBox | null> {
+  if (crop && crop.angle !== 0) {
+    log(jobSrc(job), "info", `${label}: tilted crop - black-bar pass skipped`);
+    return crop;
+  }
   throwIfCancelled(job);
-  job.stage = { id: "anim-cut" };
+  setStage(job, { id: "autocrop" });
+  store.updateJob(job);
+  const { stderr } = await run(
+    findBin("ffmpeg"),
+    detectArgs({ in: video.path, start, dur, crop }),
+    encodeTimeout(dur),
+    jobSrc(job),
+  );
+  const result = autoCrop(video, crop, parseCropDetect(stderr)) ?? crop;
+  const bars = cropInsets(crop, result, { width: video.width, height: video.height });
+  if (bars && result) {
+    log(
+      jobSrc(job),
+      "ok",
+      `${label}: black bars cropped out (t${bars.top} b${bars.bottom} l${bars.left} r${bars.right} px) -> ${result.w}x${result.h}`,
+    );
+  }
+  return result;
+}
+
+/** Stage 1: the temp FULL-RES mp4 cut straight from the source, at the anim fps. */
+async function cutIntermediate(
+  video: VideoInfo,
+  job: Job,
+  inter: string,
+  crop: CropBox | null,
+  start: number,
+  dur: number,
+) {
+  const clip = job.clip;
+  throwIfCancelled(job);
+  setStage(job, { id: "anim-cut" });
   await runTracked(
     job,
     findBin("ffmpeg"),
     buildGifStage1Args({
-      in: video.path, out: inter, start, dur, fps: clip.anim.fps, crop: clip.crop,
+      in: video.path, out: inter, start, dur, fps: clip.anim.fps, crop,
       fade: clip.fade ? comboFade(dur) : 0,
     }),
     dur,
@@ -268,7 +351,17 @@ async function cutIntermediate(video: VideoInfo, job: Job, inter: string) {
 async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: string) {
   const parts = job.clips!;
   const first = parts[0];
-  const target = comboTarget(parts, video);
+  // Black-bar auto-crop per part (one decode pass each): the adjusted
+  // crops feed the group target and every part cut.
+  const crops: (CropBox | null)[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const start = frameAt(part.start, video.fps);
+    crops.push(
+      await detectAutoCrop(video, job, part.crop, start, part.end - start, `part ${i + 1}/${parts.length}`),
+    );
+  }
+  const target = comboTarget(parts.map((p, i) => ({ ...p, crop: crops[i] })), video);
   // One combined stream: if any part keeps audio (and the source has
   // audio) the file has audio - parts with audio off contribute a silent
   // track, so the concat never mixes streams with/without audio.
@@ -281,7 +374,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
     const start = frameAt(part.start, video.fps);
     const dur = part.end - start;
     throwIfCancelled(job);
-    job.stage = { id: "combo-cut", index: i + 1, total: parts.length };
+    setStage(job, { id: "combo-cut", index: i + 1, total: parts.length });
     const f = path.join(tmp, `seg-${i}.mp4`);
     await runTracked(
       job,
@@ -292,7 +385,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
         start,
         dur,
         fps,
-        crop: part.crop,
+        crop: crops[i],
         targetW: target.w,
         targetH: target.h,
         fade: comboFade(dur),
@@ -326,10 +419,10 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
       }),
       total,
     );
-  job.stage = { id: "mp4-encode", encoder, kbit, fps };
+  setStage(job, { id: "mp4-encode", encoder, kbit, fps });
   await concat();
   const warn = await checkDurationOrRetry(outPath, total, fps, job, concat);
-  if (warn) appendWarning(job, warn);
+  if (warn) warnJob(job, warn);
   job.outputs.push({ kind: "mp4", name: `Compilations/${outName}`, size: fs.statSync(outPath).size, tier: "full" });
 
   // Preview tier: ONE file per group - every part contributes its middle
@@ -347,7 +440,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
   const secFiles: string[] = [];
   for (let i = 0; i < sections.length; i++) {
     throwIfCancelled(job);
-    job.stage = { id: "mp4-share-cut", index: i + 1, total: sections.length };
+    setStage(job, { id: "mp4-share-cut", index: i + 1, total: sections.length });
     store.updateJob(job);
     const f = path.join(tmp, `share-sec-${i}.mp4`);
     await runTracked(
@@ -377,7 +470,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
     const previewName = previewFileName(first.note);
     const sharePath = path.join(shareDir, previewName);
     fs.renameSync(share.file, sharePath);
-    await checkSharableDuration(sharePath, secDur, COMBO_SHARE_FPS, job);
+    await checkDurationWarn(sharePath, secDur, COMBO_SHARE_FPS, job);
     job.outputs.push({
       kind: "mp4",
       name: `Compilations/Preview/${previewName}`,
@@ -386,7 +479,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
     });
   } else {
     const msg = `${shareCapWarning(rungs)} - no preview written; shorten the clips or raise the cap`;
-    appendWarning(job, msg);
+    warnJob(job, msg);
   }
   store.updateJob(job);
 }
@@ -444,9 +537,8 @@ function writeConcatList(tmp: string, name: string, segs: string[]): string {
  * Walk quality rungs top-down: encode each into its own file and return
  * the first that lands under the byte cap (an over-cap file is removed
  * as the walk goes). Returns null when every rung exceeds the cap - the
- * caller decides what that means (the sharable mp4 falls back to an
- * emergency rung or fails; the combined preview warns, its full file is
- * already on disk).
+ * caller decides what that means (the combined preview warns, its full
+ * file is already on disk).
  */
 async function walkRungs(
   job: Job,
@@ -460,51 +552,89 @@ async function walkRungs(
     throwIfCancelled(job);
     const rung = rungs[i];
     const f = fileFor(rung);
-    job.stage = stageFor(rung, i + 1, rungs.length);
+    setStage(job, stageFor(rung, i + 1, rungs.length));
     await encode(rung, f);
-    if (fs.statSync(f).size <= maxBytes) return { file: f, rung };
+    const size = fs.statSync(f).size;
+    if (size <= maxBytes) {
+      log(jobSrc(job), "ok", `rung ${rung.edge}px: ${humanSize(size)} under the cap`);
+      return { file: f, rung };
+    }
+    log(jobSrc(job), "warn", `rung ${rung.edge}px: ${humanSize(size)} over the cap - next rung`);
     fs.rmSync(f, { force: true });
   }
   return null;
 }
 
-async function encodeMp4(video: VideoInfo, job: Job, outDir: string) {
+/**
+ * The mp4 tier: ONE file under the MP4_MAX_MB cap. The encode runs the
+ * normal recipe first (the cap is rarely hit); when the file lands over
+ * the cap it is re-encoded at the bitrate the measured size implies -
+ * file size scales with bitrate, and capKbit adds a safety margin for
+ * VBR peaks and the audio track - up to three times.
+ */
+async function encodeMp4(
+  video: VideoInfo,
+  job: Job,
+  outDir: string,
+  crop: CropBox | null,
+  start: number,
+  dur: number,
+) {
   const clip = job.clip;
-  // Floor the cut to the frame displayed at clip.start so the output's
-  // first frame is the exact frame a player shows at that sub-second.
-  const start = frameAt(clip.start, video.fps);
-  const dur = clip.end - start;
-  const kbit = resolveOutKbit(video, clip.fps, clip.quality);
+  const kbit0 = resolveOutKbit(video, clip.fps, clip.quality);
   const encoder = await pickEncoder();
   throwIfCancelled(job);
   const outName = clipFileName(job.clipNo, clip.note, "mp4");
   const outPath = path.join(outDir, outName);
-  const args = () =>
-    buildMp4Args({
-      in: video.path,
-      out: outPath,
-      start,
+  const audio = clip.audio && video.hasAudio;
+  const encode = (kbit: number) =>
+    runTracked(
+      job,
+      findBin("ffmpeg"),
+      buildMp4Args({
+        in: video.path,
+        out: outPath,
+        start,
+        dur,
+        fps: clip.fps,
+        kbit,
+        audio,
+        fade: clip.fade ? comboFade(dur) : 0,
+        crop,
+        encoder,
+      }),
       dur,
-      fps: clip.fps,
-      kbit,
-      audio: clip.audio && video.hasAudio,
-      fade: clip.fade ? comboFade(dur) : 0,
-      crop: clip.crop,
-      encoder,
-    });
-  job.stage = { id: "mp4-encode", encoder, kbit, fps: clip.fps };
-  await runTracked(job, findBin("ffmpeg"), args(), dur);
-  const warn = await checkDurationOrRetry(outPath, dur, clip.fps, job, () =>
-    runTracked(job, findBin("ffmpeg"), args(), dur),
-  );
-  if (warn) appendWarning(job, warn);
-  job.outputs.push({ kind: "mp4", name: outName, size: fs.statSync(outPath).size });
+    );
+  setStage(job, { id: "mp4-encode", encoder, kbit: kbit0, fps: clip.fps });
+  await encode(kbit0);
+  let warn = await checkDurationOrRetry(outPath, dur, clip.fps, job, () => encode(kbit0));
+  if (warn) warnJob(job, warn);
+  const maxBytes = MP4_MAX_MB * MB;
+  let size = fs.statSync(outPath).size;
+  let kbit = kbit0;
+  for (let attempt = 0; size > maxBytes && attempt < 3; attempt++) {
+    const target = capKbit(kbit, size, maxBytes);
+    if (target == null) break;
+    kbit = target;
+    throwIfCancelled(job);
+    log(jobSrc(job), "warn", `size ${humanSize(size)} over the ${MP4_MAX_MB}MB cap - re-encoding at ${kbit} kbit`);
+    setStage(job, { id: "mp4-shrink", kbit });
+    store.updateJob(job);
+    await encode(kbit);
+    const w = await checkDurationOrRetry(outPath, dur, clip.fps, job, () => encode(kbit));
+    if (w) warnJob(job, w);
+    size = fs.statSync(outPath).size;
+  }
+  if (size > maxBytes) {
+    throw new Error(`mp4 exceeds the ${MP4_MAX_MB}MB cap even at ${kbit}kbit - shorten the clip`);
+  }
+  job.outputs.push({ kind: "mp4", name: outName, size });
   store.updateJob(job);
 }
 
-/** Warn (not fail) when a sharable mp4's duration misses the
- * request by more than 1.5 frames at the rung's fps. */
-async function checkSharableDuration(
+/** Warn (not fail) when an output's duration misses the request by more
+ * than 1.5 frames at the given fps. */
+async function checkDurationWarn(
   file: string,
   dur: number,
   fps: number,
@@ -512,7 +642,7 @@ async function checkSharableDuration(
 ): Promise<void> {
   const { container } = await streamDurations(file);
   if (Math.abs(container - dur) > DURATION_TOLERANCE_FRAMES / fps) {
-    appendWarning(job, `sharable duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`);
+    warnJob(job, `duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`);
   }
 }
 
@@ -527,7 +657,12 @@ async function checkDurationOrRetry(
   let d = await streamDurations(file);
   let worst = Math.max(Math.abs(d.container - dur), Math.abs(d.video - dur));
   if (worst > frame) {
-    job.stage = { id: "mp4-retry" };
+    log(
+      jobSrc(job),
+      "warn",
+      `duration miss (container ${d.container.toFixed(2)}s, video ${d.video.toFixed(2)}s vs ${dur.toFixed(2)}s) - re-encoding once`,
+    );
+    setStage(job, { id: "mp4-retry" });
     await rerun();
     d = await streamDurations(file);
     worst = Math.max(Math.abs(d.container - dur), Math.abs(d.video - dur));
@@ -538,138 +673,59 @@ async function checkDurationOrRetry(
 }
 
 /**
- * The intermediate's dimensions and its sharable-tier scale cap/axis,
- * shared by the sharable mp4 and the gif/avif full tiers. `cap` is the
- * ladder's longest-edge limit (min of maxEdge and the full tier's
- * edge); `axis` is the axis the ladder scales along (the longer axis, so
- * a portrait crop keeps its height under maxEdge).
- */
-function animFrame(
-  video: VideoInfo,
-  clip: Job["clip"],
-): { w: number; h: number; cap: number; axis: LongAxis } {
-  const w = clip.crop ? clip.crop.w : video.width;
-  const h = clip.crop ? clip.crop.h : video.height;
-  const { cap, axis } = sharableCap(clip.anim.maxEdge, w, h);
-  return { w, h, cap, axis };
-}
-
-/**
  * GIF pipeline on the shared full-res temp cut: one palette (from the
- * cut, never the VOD), then the full tier: full-resolution at the anim
- * fps, no size cap - the original.
+ * cut, never the VOD), then the ONE gif: the frame's longest edge capped
+ * at GIF_MAX_EDGE (never upscaled), at the gif-safe anim fps. Lands in
+ * gif/ under the video's export dir.
  */
-async function encodeGif(video: VideoInfo, job: Job, inter: string, tmp: string, outDir: string) {
+async function encodeGif(
+  video: VideoInfo,
+  job: Job,
+  inter: string,
+  tmp: string,
+  outDir: string,
+  crop: CropBox | null,
+) {
   const clip = job.clip;
   const start = frameAt(clip.start, video.fps);
   const dur = clip.end - start;
   // GIF delays are whole centiseconds; at rates ffmpeg's rounding would
   // push the wrong way (30fps -> 3cs) the gif plays faster than asked,
-  // so the GIF tier snaps to the nearest rate the format can hold.
+  // so the gif snaps to the nearest rate the format can hold.
   const fps = gifSafeFps(clip.anim.fps);
-  const { w } = animFrame(video, clip);
+  // The cap applies on the frame's LONGEST edge (a portrait frame scales
+  // its height), limited to the frame's own edge so a smaller crop never
+  // upscales.
+  const w = crop ? crop.w : video.width;
+  const h = crop ? crop.h : video.height;
+  const { cap, axis } = edgeCap(GIF_MAX_EDGE, w, h);
   const pal = path.join(tmp, "pal.png");
 
   throwIfCancelled(job);
-  job.stage = { id: "gif-palette" };
+  setStage(job, { id: "gif-palette" });
   await runTracked(job, findBin("ffmpeg"), buildGifPaletteArgs({ in: inter, out: pal }), dur);
 
-  // Full tier: full resolution at the gif-safe fps, no size cap.
-  const fullEdge = evenFloor(w);
-  const full = path.join(tmp, "gif-full.gif");
-  job.stage = { id: "gif-full", edge: fullEdge, fps };
+  const gif = path.join(tmp, "gif.gif");
+  setStage(job, { id: "gif-encode", edge: cap, fps });
   await runTracked(
     job,
     findBin("ffmpeg"),
-    buildGifStage3Args({ in: inter, pal, out: full, fps, edge: fullEdge }),
+    buildGifStage3Args({ in: inter, pal, out: gif, fps, edge: cap, axis }),
     dur,
   );
 
-  const fullName = clipFileName(job.clipNo, clip.note, "gif");
-  fs.renameSync(full, path.join(outDir, fullName));
-  job.outputs.push({ kind: "gif", name: fullName, size: fs.statSync(path.join(outDir, fullName)).size, tier: "full" });
+  const gifDir = path.join(outDir, "gif");
+  fs.mkdirSync(gifDir, { recursive: true });
+  const name = clipFileName(job.clipNo, clip.note, "gif");
+  fs.renameSync(gif, path.join(gifDir, name));
+  job.outputs.push({ kind: "gif", name: `gif/${name}`, size: fs.statSync(path.join(gifDir, name)).size });
   store.updateJob(job);
 }
 
-/** CRF of the sharable mp4 (quality-based, so a smaller rung is a smaller file).
- * One home for the value: combine.ts's COMBO_SHARE_CRF - the same quality
- * knob for the combined preview tier. */
-const SHARE_MP4_CRF = COMBO_SHARE_CRF;
-
 /**
- * Sharable tier: ONE mp4 per clip with the clip's audio - Twitter does
- * not play AVIF, and the GIFs come out too big, so the copy meant for
- * sharing is the full-res intermediate at the anim maxEdge and fps,
- * walked down the same ping-pong ladder (edge x fps) as the GIF used to
- * be until it fits the anim maxMB cap. Written into sharable/. The Mute
- * toggle and a silent source leave it audio-less, like the main MP4.
- */
-async function encodeShareMp4(video: VideoInfo, job: Job, inter: string, tmp: string, outDir: string) {
-  const clip = job.clip;
-  const start = frameAt(clip.start, video.fps);
-  const dur = clip.end - start;
-  const { fps, maxMB } = clip.anim;
-  // The ladder never upscales: capped at the frame's LONGEST edge, and
-  // scaled on that axis, so a portrait crop's height stays under
-  // maxEdge too; a crop (or source) smaller than maxEdge keeps what it has.
-  const { cap, axis } = animFrame(video, clip);
-  const encoder = await pickEncoder();
-
-  const winner = await shareMp4Rung(job, inter, cap, maxMB, fps, encoder, clip.audio && video.hasAudio, dur, tmp, axis);
-  const shareDir = path.join(outDir, "sharable");
-  fs.mkdirSync(shareDir, { recursive: true });
-  const name = clipFileName(job.clipNo, clip.note, "mp4");
-  fs.renameSync(winner.file, path.join(shareDir, name));
-
-  job.stage = { id: "share-verify" };
-  await checkSharableDuration(path.join(shareDir, name), dur, winner.rung.fps, job);
-  job.outputs.push({ kind: "mp4", name: `sharable/${name}`, size: fs.statSync(path.join(shareDir, name)).size, tier: "sharable" });
-  store.updateJob(job);
-}
-
-/** Sharable mp4: the quality ladder top-down, first rung under the cap. */
-async function shareMp4Rung(
-  job: Job, inter: string, maxEdge: number, maxMB: number, fps: number,
-  encoder: Mp4Encoder, audio: boolean, dur: number, tmp: string, axis: LongAxis,
-): Promise<{ file: string; rung: Rung }> {
-  const maxBytes = maxMB * MB;
-  const ladder = buildLadder(maxEdge, fps);
-  const hit = await walkRungs(
-    job,
-    ladder,
-    maxBytes,
-    (r) => path.join(tmp, `share-${r.edge}-${r.fps}.mp4`),
-    (r, index, total) => ({ id: "share-rung", edge: r.edge, fps: r.fps, index, total }),
-    (r, f) =>
-      runTracked(
-        job,
-        findBin("ffmpeg"),
-        buildShareMp4Args({ in: inter, out: f, fps: r.fps, edge: r.edge, axis, encoder, crf: SHARE_MP4_CRF, audio }),
-        dur,
-      ),
-  );
-  if (hit) return hit;
-  const e = emergencyRung(maxEdge, fps);
-  const f = path.join(tmp, "share-emergency.mp4");
-  job.stage = { id: "share-emergency", edge: e.edge, fps: e.fps };
-  throwIfCancelled(job);
-  await runTracked(
-    job,
-    findBin("ffmpeg"),
-    buildShareMp4Args({ in: inter, out: f, fps: e.fps, edge: e.edge, axis, encoder, crf: SHARE_MP4_CRF, audio }),
-    dur,
-  );
-  if (fs.statSync(f).size > maxBytes) {
-    fs.rmSync(f, { force: true });
-    throw new Error(`share mp4 exceeds the ${maxMB}MB cap even at ${e.edge}px/${e.fps}fps - shorten the clip or raise the cap`);
-  }
-  return { file: f, rung: e };
-}
-
-/**
- * AVIF pipeline on the shared full-res temp cut: the full tier: full
- * resolution at crf30, no size cap. Slower than the GIF path but far
- * better quality per byte.
+ * AVIF pipeline on the shared full-res temp cut: the ONE avif at the
+ * cut's full resolution, crf30, no cap. Slower than the GIF path but far
+ * better quality per byte. Lands in avif/ under the video's export dir.
  */
 async function encodeAvif(video: VideoInfo, job: Job, inter: string, tmp: string, outDir: string) {
   const clip = job.clip;
@@ -677,23 +733,24 @@ async function encodeAvif(video: VideoInfo, job: Job, inter: string, tmp: string
   const dur = clip.end - start;
   const encoder = await avifEncoder();
   if (!encoder) {
-    throw new Error("this ffmpeg build has no AV1 encoder (needs libsvtav1 or libaom-av1) - re-export as mp4/gif");
+    throw new Error("this ffmpeg build has no AV1 encoder (needs libsvtav1 or libaom-av1)");
   }
   throwIfCancelled(job);
 
-  // Full tier: full resolution at crf30, no size cap.
-  const fullCrf = 30;
-  const full = path.join(tmp, "avif-full.avif");
-  job.stage = { id: "avif-full", encoder, crf: fullCrf };
+  const crf = 30;
+  const avif = path.join(tmp, "avif.avif");
+  setStage(job, { id: "avif-encode", encoder, crf });
   await runTracked(
     job,
     findBin("ffmpeg"),
-    buildAvifArgs({ in: inter, out: full, crf: fullCrf, encoder }),
+    buildAvifArgs({ in: inter, out: avif, crf, encoder }),
     dur,
   );
 
-  const fullName = clipFileName(job.clipNo, clip.note, "avif");
-  fs.renameSync(full, path.join(outDir, fullName));
-  job.outputs.push({ kind: "avif", name: fullName, size: fs.statSync(path.join(outDir, fullName)).size, tier: "full" });
+  const avifDir = path.join(outDir, "avif");
+  fs.mkdirSync(avifDir, { recursive: true });
+  const name = clipFileName(job.clipNo, clip.note, "avif");
+  fs.renameSync(avif, path.join(avifDir, name));
+  job.outputs.push({ kind: "avif", name: `avif/${name}`, size: fs.statSync(path.join(avifDir, name)).size });
   store.updateJob(job);
 }
