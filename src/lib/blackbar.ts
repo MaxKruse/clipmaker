@@ -133,3 +133,32 @@ export function autoCrop(
     angle: 0,
   });
 }
+
+/**
+ * The per-edge insets between the crop an export would have used
+ * (`before`: the clip's crop, or null for the whole frame) and the crop
+ * it actually uses (`after`, the auto-crop result): the black borders the
+ * pass cropped out. Null when nothing changed, when `after` is null, or
+ * when either box is tilted (a tilted box has no axis-aligned edges to
+ * diff). Purely for the terminal log - the crop math never reads it.
+ */
+export function cropInsets(
+  before: CropBox | null,
+  after: CropBox | null,
+  frame: { width: number; height: number },
+): Insets | null {
+  if (!after || after.angle !== 0) return null;
+  if (before && before.angle !== 0) return null;
+  const bx = before?.x ?? 0;
+  const by = before?.y ?? 0;
+  const bw = before?.w ?? frame.width;
+  const bh = before?.h ?? frame.height;
+  const out: Insets = {
+    left: after.x - bx,
+    top: after.y - by,
+    right: bx + bw - (after.x + after.w),
+    bottom: by + bh - (after.y + after.h),
+  };
+  if (!out.left && !out.top && !out.right && !out.bottom) return null;
+  return out;
+}

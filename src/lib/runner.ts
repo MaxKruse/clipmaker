@@ -13,7 +13,7 @@ import {
   buildMp4Args,
   type Mp4Encoder,
 } from "./args";
-import { autoCrop, detectArgs, parseCropDetect } from "./blackbar";
+import { autoCrop, cropInsets, detectArgs, parseCropDetect } from "./blackbar";
 import { capKbit, resolveOutKbit } from "./bitrate";
 import {
   comboDuration,
@@ -37,12 +37,14 @@ import {
   type FfmpegHandle,
 } from "./ffmpeg";
 import { edgeCap, longAxis, type Rung } from "./ladder";
+import { humanSize } from "./human";
 import { appendWarning } from "./jobs";
+import { log } from "./logstore";
 import { clipFileName, combinedFileName, previewFileName } from "./names";
 import { exportDir, saveTimestampsMirror } from "./jobFiles";
 import { OUT_DIR, store, TMP_DIR } from "./store";
-import type { JobStage } from "./stages";
-import { frameAt } from "./times";
+import { stageText, type JobStage } from "./stages";
+import { formatClipTime, frameAt } from "./times";
 import { CANCELLED_ERROR, GIF_MAX_EDGE, MP4_MAX_MB, type Job, type VideoInfo } from "./types";
 import type { CropBox } from "./crop";
 
@@ -75,13 +77,31 @@ const DURATION_TOLERANCE_FRAMES = 1.5;
 /** Bytes in a megabyte - the size-cap conversions in one place. */
 const MB = 1024 * 1024;
 
+/** The terminal-log source of a job: every job line is filterable by it. */
+const jobSrc = (job: Job) => `job:${job.id}`;
+
+/**
+ * Set a job's pipeline stage AND log it: the terminal shows the same walk
+ * the export modal renders (stageText is the one wording home).
+ */
+function setStage(job: Job, s: JobStage): void {
+  job.stage = s;
+  log(jobSrc(job), "info", stageText(s));
+}
+
+/** Append a job warning AND log it (warnings are the job's yellow line). */
+function warnJob(job: Job, msg: string): void {
+  appendWarning(job, msg);
+  log(jobSrc(job), "warn", msg);
+}
+
 /**
  * Run a tracked encode: registers the job's kill handle (so cancelJob can
  * stop it), reports progress, and times out a hung ffmpeg. Awaits to
  * completion like the old `await runProgress(...)`.
  */
 function runTracked(job: Job, bin: string, args: string[], dur: number): Promise<void> {
-  const h = runProgress(bin, args, dur, makePctSink(job), encodeTimeout(dur));
+  const h = runProgress(bin, args, dur, makePctSink(job), encodeTimeout(dur), jobSrc(job));
   handles.set(job.id, h);
   return h.promise;
 }
@@ -104,12 +124,14 @@ export function cancelJob(id: string): boolean {
     job.stage = null;
     job.error = CANCELLED_ERROR;
     store.updateJob(job);
+    log(jobSrc(job), "warn", "cancel requested (queued)");
     return true;
   }
   const inFlight = [...running].find((j) => j.id === id);
   if (inFlight && inFlight.status === "running") {
     cancelled.add(id);
     handles.get(id)?.kill();
+    log(jobSrc(inFlight), "warn", "cancel requested (running)");
     return true;
   }
   return false;
@@ -135,6 +157,13 @@ export const pickEncoder = once(async (): Promise<Mp4Encoder> =>
 export function enqueue(job: Job) {
   store.addJob(job);
   queue.push(job);
+  log(
+    jobSrc(job),
+    "info",
+    job.clips
+      ? `queued · combined export (${job.clips.length} parts)`
+      : `queued · clip #${job.clipNo} "${job.clip.note || "unnamed"}"`,
+  );
   void pump();
 }
 
@@ -153,7 +182,7 @@ async function startJob(job: Job) {
   try {
     job.status = "running";
     job.pct = 0;
-    job.stage = { id: "starting" };
+    setStage(job, { id: "starting" });
     store.updateJob(job);
     await runJob(job);
     // A cancel that landed after the last stage but before this settle
@@ -170,6 +199,13 @@ async function startJob(job: Job) {
     }
     job.status = "done";
     job.pct = 1;
+    log(
+      jobSrc(job),
+      "ok",
+      job.outputs.length
+        ? `done · ${job.outputs.map((o) => `${o.name} (${humanSize(o.size)})`).join(", ")}`
+        : "done",
+    );
   } catch (e) {
     job.status = "error";
     job.error =
@@ -178,6 +214,7 @@ async function startJob(job: Job) {
         : e instanceof Error
           ? e.message
           : String(e);
+    log(jobSrc(job), cancelled.has(job.id) || e instanceof CancelledError ? "warn" : "error", job.error);
   } finally {
     cancelled.delete(job.id);
     handles.delete(job.id);
@@ -212,16 +249,22 @@ async function runJob(job: Job) {
   const outDir = exportDir(OUT_DIR, job.videoId);
   fs.mkdirSync(outDir, { recursive: true });
   if (job.clips && job.clips.length > 1) {
+    log(jobSrc(job), "info", `combined: ${job.clips.length} parts -> Compilations/`);
     await runCombined(video, job, tmp, outDir);
     return;
   }
   const clip = job.clip;
   const start = frameAt(clip.start, video.fps);
   const dur = clip.end - start;
+  log(
+    jobSrc(job),
+    "info",
+    `clip #${job.clipNo} "${clip.note || "unnamed"}" ${formatClipTime(start)} - ${formatClipTime(clip.end)} · ${clip.formats.join("+")}`,
+  );
   // Black-bar auto-crop: one decode-only pass over the clip's own range
   // before any encode; solid black borders are cropped out of the export
   // on the fly (the stored clip crop never changes).
-  const crop = await detectAutoCrop(video, job, clip.crop, start, dur);
+  const crop = await detectAutoCrop(video, job, clip.crop, start, dur, `clip #${job.clipNo}`);
   if (clip.formats.includes("mp4")) await encodeMp4(video, job, outDir, crop, start, dur);
   if (clip.formats.includes("animated")) {
     // One full-res temp cut at the anim fps feeds the gif and the avif
@@ -247,17 +290,31 @@ async function detectAutoCrop(
   crop: CropBox | null,
   start: number,
   dur: number,
+  label: string,
 ): Promise<CropBox | null> {
-  if (crop && crop.angle !== 0) return crop;
+  if (crop && crop.angle !== 0) {
+    log(jobSrc(job), "info", `${label}: tilted crop - black-bar pass skipped`);
+    return crop;
+  }
   throwIfCancelled(job);
-  job.stage = { id: "autocrop" };
+  setStage(job, { id: "autocrop" });
   store.updateJob(job);
   const { stderr } = await run(
     findBin("ffmpeg"),
     detectArgs({ in: video.path, start, dur, crop }),
     encodeTimeout(dur),
+    jobSrc(job),
   );
-  return autoCrop(video, crop, parseCropDetect(stderr)) ?? crop;
+  const result = autoCrop(video, crop, parseCropDetect(stderr)) ?? crop;
+  const bars = cropInsets(crop, result, { width: video.width, height: video.height });
+  if (bars && result) {
+    log(
+      jobSrc(job),
+      "ok",
+      `${label}: black bars cropped out (t${bars.top} b${bars.bottom} l${bars.left} r${bars.right} px) -> ${result.w}x${result.h}`,
+    );
+  }
+  return result;
 }
 
 /** Stage 1: the temp FULL-RES mp4 cut straight from the source, at the anim fps. */
@@ -271,7 +328,7 @@ async function cutIntermediate(
 ) {
   const clip = job.clip;
   throwIfCancelled(job);
-  job.stage = { id: "anim-cut" };
+  setStage(job, { id: "anim-cut" });
   await runTracked(
     job,
     findBin("ffmpeg"),
@@ -297,9 +354,12 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
   // Black-bar auto-crop per part (one decode pass each): the adjusted
   // crops feed the group target and every part cut.
   const crops: (CropBox | null)[] = [];
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
     const start = frameAt(part.start, video.fps);
-    crops.push(await detectAutoCrop(video, job, part.crop, start, part.end - start));
+    crops.push(
+      await detectAutoCrop(video, job, part.crop, start, part.end - start, `part ${i + 1}/${parts.length}`),
+    );
   }
   const target = comboTarget(parts.map((p, i) => ({ ...p, crop: crops[i] })), video);
   // One combined stream: if any part keeps audio (and the source has
@@ -314,7 +374,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
     const start = frameAt(part.start, video.fps);
     const dur = part.end - start;
     throwIfCancelled(job);
-    job.stage = { id: "combo-cut", index: i + 1, total: parts.length };
+    setStage(job, { id: "combo-cut", index: i + 1, total: parts.length });
     const f = path.join(tmp, `seg-${i}.mp4`);
     await runTracked(
       job,
@@ -359,10 +419,10 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
       }),
       total,
     );
-  job.stage = { id: "mp4-encode", encoder, kbit, fps };
+  setStage(job, { id: "mp4-encode", encoder, kbit, fps });
   await concat();
   const warn = await checkDurationOrRetry(outPath, total, fps, job, concat);
-  if (warn) appendWarning(job, warn);
+  if (warn) warnJob(job, warn);
   job.outputs.push({ kind: "mp4", name: `Compilations/${outName}`, size: fs.statSync(outPath).size, tier: "full" });
 
   // Preview tier: ONE file per group - every part contributes its middle
@@ -380,7 +440,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
   const secFiles: string[] = [];
   for (let i = 0; i < sections.length; i++) {
     throwIfCancelled(job);
-    job.stage = { id: "mp4-share-cut", index: i + 1, total: sections.length };
+    setStage(job, { id: "mp4-share-cut", index: i + 1, total: sections.length });
     store.updateJob(job);
     const f = path.join(tmp, `share-sec-${i}.mp4`);
     await runTracked(
@@ -419,7 +479,7 @@ async function runCombined(video: VideoInfo, job: Job, tmp: string, outDir: stri
     });
   } else {
     const msg = `${shareCapWarning(rungs)} - no preview written; shorten the clips or raise the cap`;
-    appendWarning(job, msg);
+    warnJob(job, msg);
   }
   store.updateJob(job);
 }
@@ -492,9 +552,14 @@ async function walkRungs(
     throwIfCancelled(job);
     const rung = rungs[i];
     const f = fileFor(rung);
-    job.stage = stageFor(rung, i + 1, rungs.length);
+    setStage(job, stageFor(rung, i + 1, rungs.length));
     await encode(rung, f);
-    if (fs.statSync(f).size <= maxBytes) return { file: f, rung };
+    const size = fs.statSync(f).size;
+    if (size <= maxBytes) {
+      log(jobSrc(job), "ok", `rung ${rung.edge}px: ${humanSize(size)} under the cap`);
+      return { file: f, rung };
+    }
+    log(jobSrc(job), "warn", `rung ${rung.edge}px: ${humanSize(size)} over the cap - next rung`);
     fs.rmSync(f, { force: true });
   }
   return null;
@@ -540,10 +605,10 @@ async function encodeMp4(
       }),
       dur,
     );
-  job.stage = { id: "mp4-encode", encoder, kbit: kbit0, fps: clip.fps };
+  setStage(job, { id: "mp4-encode", encoder, kbit: kbit0, fps: clip.fps });
   await encode(kbit0);
   let warn = await checkDurationOrRetry(outPath, dur, clip.fps, job, () => encode(kbit0));
-  if (warn) appendWarning(job, warn);
+  if (warn) warnJob(job, warn);
   const maxBytes = MP4_MAX_MB * MB;
   let size = fs.statSync(outPath).size;
   let kbit = kbit0;
@@ -552,11 +617,12 @@ async function encodeMp4(
     if (target == null) break;
     kbit = target;
     throwIfCancelled(job);
-    job.stage = { id: "mp4-shrink", kbit };
+    log(jobSrc(job), "warn", `size ${humanSize(size)} over the ${MP4_MAX_MB}MB cap - re-encoding at ${kbit} kbit`);
+    setStage(job, { id: "mp4-shrink", kbit });
     store.updateJob(job);
     await encode(kbit);
     const w = await checkDurationOrRetry(outPath, dur, clip.fps, job, () => encode(kbit));
-    if (w) appendWarning(job, w);
+    if (w) warnJob(job, w);
     size = fs.statSync(outPath).size;
   }
   if (size > maxBytes) {
@@ -576,7 +642,7 @@ async function checkDurationWarn(
 ): Promise<void> {
   const { container } = await streamDurations(file);
   if (Math.abs(container - dur) > DURATION_TOLERANCE_FRAMES / fps) {
-    appendWarning(job, `duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`);
+    warnJob(job, `duration ${container.toFixed(2)}s vs requested ${dur.toFixed(2)}s`);
   }
 }
 
@@ -591,7 +657,12 @@ async function checkDurationOrRetry(
   let d = await streamDurations(file);
   let worst = Math.max(Math.abs(d.container - dur), Math.abs(d.video - dur));
   if (worst > frame) {
-    job.stage = { id: "mp4-retry" };
+    log(
+      jobSrc(job),
+      "warn",
+      `duration miss (container ${d.container.toFixed(2)}s, video ${d.video.toFixed(2)}s vs ${dur.toFixed(2)}s) - re-encoding once`,
+    );
+    setStage(job, { id: "mp4-retry" });
     await rerun();
     d = await streamDurations(file);
     worst = Math.max(Math.abs(d.container - dur), Math.abs(d.video - dur));
@@ -631,11 +702,11 @@ async function encodeGif(
   const pal = path.join(tmp, "pal.png");
 
   throwIfCancelled(job);
-  job.stage = { id: "gif-palette" };
+  setStage(job, { id: "gif-palette" });
   await runTracked(job, findBin("ffmpeg"), buildGifPaletteArgs({ in: inter, out: pal }), dur);
 
   const gif = path.join(tmp, "gif.gif");
-  job.stage = { id: "gif-encode", edge: cap, fps };
+  setStage(job, { id: "gif-encode", edge: cap, fps });
   await runTracked(
     job,
     findBin("ffmpeg"),
@@ -668,7 +739,7 @@ async function encodeAvif(video: VideoInfo, job: Job, inter: string, tmp: string
 
   const crf = 30;
   const avif = path.join(tmp, "avif.avif");
-  job.stage = { id: "avif-encode", encoder, crf };
+  setStage(job, { id: "avif-encode", encoder, crf });
   await runTracked(
     job,
     findBin("ffmpeg"),

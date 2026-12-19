@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { AvifEncoder } from "./args";
+import { log } from "./logstore";
 import { CANCELLED_ERROR } from "./types";
 
 // Fallback locations when the binary is not on PATH (this machine).
@@ -41,17 +42,32 @@ function tail(s: string): string {
   return t.length > 1500 ? `…${t.slice(-1500)}` : t;
 }
 
-/** Run a command, resolve with captured output, reject with the error tail. */
+/**
+ * The terminal-log rendering of a spawn: the binary plus every argument,
+ * quoted when it carries whitespace (Windows paths do). run/runProgress
+ * write the line at spawn time, attributed to the caller's source
+ * context (a job id, a video id) - "ffmpeg" when there is none.
+ */
+export function cmdLine(bin: string, args: string[]): string {
+  return [bin, ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+}
+
+/**
+ * Run a command, resolve with captured output, reject with the error tail.
+ * `src` attributes the spawn's terminal-log line (default "ffmpeg").
+ */
 export function run(
   bin: string,
   args: string[],
   timeoutMs = 0,
+  src = "ffmpeg",
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<{
     code: number;
     stdout: string;
     stderr: string;
   }>();
+  log(src, "cmd", cmdLine(bin, args));
   const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let stdout = "";
   let stderr = "";
@@ -104,8 +120,10 @@ export function runProgress(
   totalSec: number,
   onPct: (pct: number) => void,
   timeoutMs = 0,
+  src = "ffmpeg",
 ): FfmpegHandle {
   const { promise, resolve, reject } = Promise.withResolvers<void>();
+  log(src, "cmd", cmdLine(bin, args));
   const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let buf = "";
   let stderr = "";

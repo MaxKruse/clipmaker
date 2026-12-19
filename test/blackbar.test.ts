@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoCrop, detectArgs, parseCropDetect, stableInsets } from "../src/lib/blackbar";
+import { autoCrop, cropInsets, detectArgs, parseCropDetect, stableInsets } from "../src/lib/blackbar";
 import type { CropBox } from "../src/lib/crop";
 
 const V = { width: 1920, height: 1080 };
@@ -153,5 +153,30 @@ describe("detectArgs", () => {
     const vf = args[args.indexOf("-vf") + 1];
     expect(vf.startsWith("crop=1044:626:438:136,rotate=")).toBe(true);
     expect(vf.endsWith(",crop=1000:540:22:42,cropdetect=limit=24:round=2")).toBe(true);
+  });
+});
+
+describe("cropInsets", () => {
+  const box = (x: number, y: number, w: number, h: number, angle = 0): CropBox => ({ x, y, w, h, angle });
+
+  test("reports the bars between the frame and a fresh crop", () => {
+    expect(cropInsets(null, box(0, 96, 1920, 888), V)).toEqual({ left: 0, top: 96, right: 0, bottom: 96 });
+  });
+
+  test("reports the bars inside an existing crop", () => {
+    expect(cropInsets(box(10, 20, 1000, 500), box(10, 44, 1000, 452), V)).toEqual({
+      left: 0,
+      top: 24,
+      right: 0,
+      bottom: 24,
+    });
+  });
+
+  test("null when nothing changed, when the result is null, or when a box is tilted", () => {
+    const b = box(0, 0, 100, 100);
+    expect(cropInsets(b, box(0, 0, 100, 100), { width: 200, height: 200 })).toBeNull();
+    expect(cropInsets(null, null, V)).toBeNull();
+    expect(cropInsets(b, box(0, 0, 100, 100, 12), { width: 200, height: 200 })).toBeNull();
+    expect(cropInsets(box(0, 0, 100, 100, 12), b, { width: 200, height: 200 })).toBeNull();
   });
 });

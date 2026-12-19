@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
 import { removeThumbsForVideo } from "@/lib/filmstrip";
+import { log } from "@/lib/logstore";
 import { cancelJob, settleJob } from "@/lib/runner";
 import { isActiveJob } from "@/lib/jobs";
 import { OUT_DIR, store } from "@/lib/store";
@@ -35,7 +36,9 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     removeThumbsForVideo(id);
     store.removeVideo(id);
     store.removeJobsForVideo(id);
+    log("server", "ok", `removed video ${v.name}`);
   } catch (e) {
+    log("server", "error", `could not remove ${v.name}: ${e instanceof Error ? e.message : String(e)}`);
     return NextResponse.json(
       { error: `the video's files are still in use, retry in a moment: ${e instanceof Error ? e.message : String(e)}` },
       { status: 500 },

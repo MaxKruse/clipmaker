@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { toClip } from "@/lib/clips";
 import { combineKey, groupCombine } from "@/lib/combine";
 import { resolveClipNo } from "@/lib/jobs";
+import { log } from "@/lib/logstore";
 import { enqueue } from "@/lib/runner";
 import { store } from "@/lib/store";
 import { newId, type ClipSpec, type Job } from "@/lib/types";
@@ -99,6 +100,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ jobIds: ids });
   } catch (e) {
+    log("server", "error", `export request failed: ${e instanceof Error ? e.message : String(e)}`);
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
