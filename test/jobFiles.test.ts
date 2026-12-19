@@ -25,9 +25,11 @@ const out = (kind: JobOutput["kind"], name: string, tier?: JobOutput["tier"]): J
 });
 
 describe("safeOutputName", () => {
-  test("accepts bare names, sharable/, and the Compilations/ folders", () => {
+  test("accepts bare names, the gif/ and avif/ folders, legacy sharable/, and the Compilations/ folders", () => {
     expect(safeOutputName("clip1-note.mp4")).toBe(true);
     expect(safeOutputName("Dance-highlights.mp4")).toBe(true);
+    expect(safeOutputName("gif/clip1-note.gif")).toBe(true);
+    expect(safeOutputName("avif/clip1-note.avif")).toBe(true);
     expect(safeOutputName("sharable/clip1-1024.gif")).toBe(true);
     expect(safeOutputName("Compilations/Dance-combined.mp4")).toBe(true);
     expect(safeOutputName("Compilations/Preview/Dance-Preview.mp4")).toBe(true);

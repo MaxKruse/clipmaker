@@ -14,9 +14,9 @@ export function sanitizeNote(note: string): string {
 
 /**
  * Output filename per the clipmaker convention: clip<N>[-<note>].<ext>
- * for all three formats - the sharable mp4 sits under sharable/ with
- * the SAME name as the clip's full-tier mp4 (the tier, not the name,
- * tells them apart).
+ * for all three kinds - the mp4 sits at the export dir root, the gif and
+ * the avif under gif/ and avif/ (the folders, not the names, tell the
+ * animated files apart).
  */
 export function clipFileName(
   n: number,

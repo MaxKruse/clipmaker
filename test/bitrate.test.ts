@@ -1,5 +1,36 @@
 import { describe, expect, test } from "bun:test";
-import { resolveOutKbit, resolveSourceKbit, round50k, targetVideoKbit } from "../src/lib/bitrate";
+import { capKbit, resolveOutKbit, resolveSourceKbit, round50k, targetVideoKbit } from "../src/lib/bitrate";
+
+const MB = 1024 * 1024;
+
+describe("capKbit", () => {
+  test("scales the bitrate by the measured over-cap ratio with a 5% margin, floored to 50k", () => {
+    // 5000kbit landed at 600MB under a 512MB cap: 5000 * 0.95 * 512/600 = 4053 -> 4050
+    expect(capKbit(5000, 600 * MB, 512 * MB)).toBe(4050);
+  });
+
+  test("a file exactly at the cap still gets the safety margin", () => {
+    expect(capKbit(1000, 512 * MB, 512 * MB)).toBe(950);
+  });
+
+  test("null when the floor (250k) would be reached - the clip cannot fit", () => {
+    // 300kbit at double the cap: 300 * 0.95 * 0.5 = 142.5 -> 100 < 250
+    expect(capKbit(300, 1024 * MB, 512 * MB)).toBeNull();
+  });
+
+  test("null on a nonsensical size", () => {
+    expect(capKbit(5000, 0, 512 * MB)).toBeNull();
+    expect(capKbit(5000, -1, 512 * MB)).toBeNull();
+  });
+
+  test("the target is always below the current kbit when over the cap", () => {
+    for (const [kbit, size] of [[5000, 600], [8000, 900], [1200, 513]] as const) {
+      const target = capKbit(kbit, size * MB, 512 * MB);
+      expect(target).not.toBeNull();
+      expect(target!).toBeLessThan(kbit);
+    }
+  });
+});
 
 describe("round50k", () => {
   test("rounds to 50k units", () => {

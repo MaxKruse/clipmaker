@@ -85,11 +85,11 @@ export function comboTarget(clips: ClipSpec[], video: VideoInfo): { w: number; h
 // the cap wins.
 /** Fixed frame rate of the preview file (the full tier keeps the group fps). */
 export const COMBO_SHARE_FPS = 30;
-/** Size cap of the sharable combined file, in MB. */
+/** Size cap of the preview file, in MB. */
 export const COMBO_SHARE_MAX_MB = 48;
-/** CRF of the sharable combined file (quality-based, so a smaller rung is a smaller file). */
+/** CRF of the preview file (quality-based, so a smaller rung is a smaller file). */
 export const COMBO_SHARE_CRF = 20;
-/** Longest-edge rungs of the sharable combined file, highest quality first. */
+/** Longest-edge rungs of the preview file, highest quality first. */
 export const COMBO_SHARE_EDGES = [1080, 768, 512, 256];
 
 /**

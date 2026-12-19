@@ -40,19 +40,19 @@ export function resolveClipNo(i: number, nos: unknown[] | null, clip: ClipSpec, 
 }
 
 /**
- * Tier of an output. Rows written before the tier field existed carry the
- * sharable copy under sharable/, so the path infers it there.
+ * Tier of an output. New rows carry no tier (one file per format); legacy
+ * rows wrote the full tier and the sharable copy, the latter under
+ * sharable/, so the path infers it there.
  */
 export function resolveTier(o: JobOutput): "full" | "sharable" | "preview" {
   return o.tier ?? (o.name.includes("sharable/") ? "sharable" : "full");
 }
 
 /**
- * The output a download link points at. One job carries several outputs of
- * the same kind (the full and the sharable tier of a clip - the sharable
- * one is its size-capped mp4), so the tier is part of the lookup; a link
- * without a tier keeps the first match, which is what the links written
- * before the tiers pointed at.
+ * The output a download link points at. Legacy jobs carried several
+ * outputs of the same kind (the full and the sharable tier of a clip), so
+ * the tier is part of the lookup; a link without a tier keeps the first
+ * match, which is what the links written before the tiers pointed at.
  */
 export function findOutput(outputs: JobOutput[], kind: string, tier?: string): JobOutput | undefined {
   for (const o of outputs) {

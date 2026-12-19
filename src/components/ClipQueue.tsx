@@ -40,7 +40,7 @@ export function ClipQueue({
           </span>
         )}
         {clips.map((c, i) => {
-          const avifLvl = c.formats.includes("avif") ? avifDurationLevel(c.end - c.start) : "none";
+          const avifLvl = c.formats.includes("animated") ? avifDurationLevel(c.end - c.start) : "none";
           return (
           <div
             key={c.id}

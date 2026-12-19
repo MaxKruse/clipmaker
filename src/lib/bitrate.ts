@@ -29,6 +29,19 @@ export function resolveSourceKbit(v: {
 }
 
 /**
+ * The bitrate to re-encode an over-cap MP4 at: the file size scales with
+ * the bitrate, so scale by the measured over-cap ratio with a 5% safety
+ * margin (VBR peaks, the audio track), floored to 50k units. Null when
+ * the 250k floor would be reached - the clip cannot fit the cap at any
+ * usable bitrate (the caller fails the job with a clear error).
+ */
+export function capKbit(kbit: number, sizeBytes: number, maxBytes: number): number | null {
+  if (!(sizeBytes > 0) || !(maxBytes > 0)) return null;
+  const target = Math.floor((kbit * 0.95 * maxBytes) / sizeBytes / 50) * 50;
+  return target >= 250 ? target : null;
+}
+
+/**
  * The kbit an MP4 encode targets: the user's manual kbit when set,
  * else the source bitrate scaled for the fps change.
  */

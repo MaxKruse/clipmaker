@@ -41,7 +41,7 @@ const clip = (over: Partial<ClipSpec> & { note: string }): ClipSpec => ({
   fade: false,
   fps: 60,
   quality: { mode: "source", kbit: 0 },
-  anim: { fps: 30, maxMB: 48, maxEdge: 1000 },
+  anim: { fps: 30 },
   ...over,
 });
 
