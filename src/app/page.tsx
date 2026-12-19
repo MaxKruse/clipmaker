@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ClipQueue } from "@/components/ClipQueue";
 import type { Aspect } from "@/lib/crop";
 import { ExportModal } from "@/components/ExportModal";
 import { ExportPlanModal } from "@/components/ExportPlanModal";
 import { ExportPill } from "@/components/ExportPill";
 import { Filmstrip } from "@/components/Filmstrip";
+import { LogModal } from "@/components/LogModal";
 import { OptionsPanel } from "@/components/OptionsPanel";
 import { Resizer } from "@/components/Resizer";
 import { SettingsModal } from "@/components/SettingsModal";
@@ -19,6 +20,7 @@ import type { TxtClip } from "@/lib/clipsTxt";
 import { clipSessionReducer, initialClipSession } from "@/lib/clipSession";
 import { LAYOUT_LIMITS, defaultLayout, loadLayout, saveLayout, type SeamKey, type WorkLayout } from "@/lib/layout";
 import { isActiveJob, retryRequest } from "@/lib/jobs";
+import type { LogLine } from "@/lib/logstore";
 import { MIN_CLIP_SECONDS, defaultClip, defaultClipDefaults, newId, type ClipDefaults, type ClipSpec, type Job, type VideoInfo } from "@/lib/types";
 
 const freshDraft = (v: VideoInfo, d: ClipDefaults): ClipSpec => ({
@@ -66,6 +68,30 @@ export default function Page() {
   // The settings page (new-clip defaults from .data/defaults.json),
   // opened from the top-bar button.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The terminal log modal: the server's JSONL log (ffmpeg commands, crop
+  // decisions, warnings, errors), polled while it is open and filtered by
+  // source ("" = all activity).
+  const [logOpen, setLogOpen] = useState(false);
+  const [logFilter, setLogFilter] = useState("");
+  const [logLines, setLogLines] = useState<LogLine[]>([]);
+  // The filter's options: "all" plus every source the log shows (jobs get
+  // a readable label); the active filter is always included, even before
+  // its first line lands.
+  const logSources = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const j of jobs) {
+      const v = `job:${j.id}`;
+      if (!seen.has(v)) seen.set(v, `${v} · #${j.clipNo} ${j.clip.note || "unnamed"}`);
+    }
+    for (const l of logLines) if (!seen.has(l.src)) seen.set(l.src, l.src);
+    if (logFilter && !seen.has(logFilter)) seen.set(logFilter, logFilter);
+    return [
+      { value: "", label: "all activity" },
+      ...[...seen.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([value, label]) => ({ value, label })),
+    ];
+  }, [jobs, logLines, logFilter]);
   // The work-area layout: right column width plus the stage / filmstrip
   // / options panel heights (null = natural content height). The seams
   // between the regions resize it; persisted to localStorage so the
@@ -195,6 +221,26 @@ export default function Page() {
     }, 1000);
     return () => clearInterval(poll);
   }, []);
+
+  // Terminal log: poll while the modal is open (the jobs poll rate); the
+  // filter rides along in the request, so changing it re-fetches.
+  useEffect(() => {
+    if (!logOpen) return;
+    let live = true;
+    const load = () =>
+      fetch(`/api/logs?src=${encodeURIComponent(logFilter)}&limit=500`)
+        .then((r) => r.json())
+        .then((j: { lines?: LogLine[] }) => {
+          if (live) setLogLines(j.lines ?? []);
+        })
+        .catch(() => {});
+    load();
+    const id = setInterval(load, 1000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [logOpen, logFilter]);
 
   // Load the active video's project file (its clips) on switch.
   useEffect(() => {
@@ -620,6 +666,12 @@ export default function Page() {
     fetch(`/api/videos/${videoId}/open`).catch(() => {});
   };
 
+  // Open the terminal log filtered to one job (the export row's "log").
+  const showJobLog = (job: Job) => {
+    setLogFilter(`job:${job.id}`);
+    setLogOpen(true);
+  };
+
   return (
     <div className="flex min-h-screen flex-col gap-3 p-4 xl:h-screen">
       <div className="flex flex-wrap items-center gap-3">
@@ -633,7 +685,14 @@ export default function Page() {
             {ingestMsg.text}
           </span>
         )}
-        <button className="btn btn-sm ml-auto" onClick={() => setSettingsOpen(true)}>
+        <button
+          className="btn btn-sm ml-auto"
+          title="terminal log: ffmpeg commands, crop decisions, warnings, errors"
+          onClick={() => setLogOpen(true)}
+        >
+          Terminal
+        </button>
+        <button className="btn btn-sm" onClick={() => setSettingsOpen(true)}>
           Settings
         </button>
       </div>
@@ -785,6 +844,7 @@ export default function Page() {
           onCancel={cancelOne}
           onRetry={retryJob}
           onOpenFolder={openExportFolder}
+          onShowLog={showJobLog}
         />
       ) : (
         <ExportPill jobs={jobs} onView={exportView.show} />
@@ -802,6 +862,15 @@ export default function Page() {
           defaults={defaults}
           onChange={saveDefaults}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {logOpen && (
+        <LogModal
+          lines={logLines}
+          sources={logSources}
+          filter={logFilter}
+          onFilterChange={setLogFilter}
+          onClose={() => setLogOpen(false)}
         />
       )}
       {videoModalOpen && (
