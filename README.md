@@ -3,12 +3,13 @@
 A local web app for cutting clips out of your own videos. Load a video from
 your disk (or upload a file), scrub it, mark in/out points, optionally crop
 and rotate the frame (to level a tilted shot), mute the audio, pick a
-quality and frame rate, and export each
-clip as an MP4 and/or a GIF and/or an animated AVIF. Every GIF/AVIF export
-comes with a full-quality, full-resolution original, and every clip that
-includes one of them additionally gets ONE size-capped "sharable" MP4
-(with the clip's audio) that fits the cap you set - the copy meant for
-sharing (Twitter does not play AVIF, and GIFs come out too big).
+quality and frame rate, and export each clip as an MP4 and/or an animated
+pair (ONE GIF + ONE animated AVIF). Every export is exactly one file per
+format: the MP4 stays under 512 MB, the GIF's longest edge stays under
+1000 px, and the AVIF is full resolution. Solid black bars at a clip's
+edges (letterbox or UI overlays are common in VODs) are detected and
+cropped out automatically at export time - your crop settings are never
+modified.
 
 Everything runs on your machine: the video files never leave it, and
 exports are encoded with your local `ffmpeg` (NVENC GPU encoding is
@@ -94,23 +95,22 @@ port).
    Play button or `space`.
    A thin scrub bar sits directly under the video: click or drag it
    to jump anywhere; the active in/out range shows as a band.
-4. **Tune the export** - per clip: note, formats (mp4, gif, avif - any
-   combination; new and imported clips default to MP4 + AVIF, GIF is the
-   opt-in fallback), audio on/off, an optional 0.5s fade in/out (off by
-   default; the mp4's audio fades with the video, and on clips shorter
-   than 1s each fade is clamped to half the clip), frame rate (MP4:
-   25/30/60, default
-   60; GIF/AVIF: 15/20/25/30/60, default 30), MP4 quality (matched to the
-   source by default, or a manual bitrate), and for GIFs/AVIFs a size cap
-   (10/25/48 MB) plus a maximum edge length (256-1440 px, default 1000)
-   for the sharable copy - it is never upscaled, so a crop smaller than
-   the max edge just keeps the best resolution it has. The full-res
-   originals are always exported with it, no cap. AVIF encodes are slow,
-   so a clip that includes AVIF warns in yellow once it is longer than
-   45 seconds and in red above 60 seconds. The **Settings** page (the
-   Settings button in the top bar) sets these options once for all new
-   and imported clips (persisted in `.data/defaults.json`); existing
-   clips always keep their own settings.
+4. **Tune the export** - per clip: note, formats (MP4 and/or Animated -
+   new and imported clips default to both; Animated is ONE GIF + ONE
+   animated AVIF, always exported together), audio on/off, an optional
+   0.5s fade in/out (off by default; the mp4's audio fades with the
+   video, and on clips shorter than 1s each fade is clamped to half the
+   clip), frame rate (MP4: 25/30/60, default 60; Animated: 15/20/25/30/60,
+   default 30), and MP4 quality (matched to the source by default, or a
+   manual bitrate - the file stays under 512 MB either way; a longer
+   clip is re-encoded at a lower bitrate until it fits). The GIF is
+   capped at 1000 px on its longest edge (never upscaled), the AVIF is
+   full resolution. AVIF encodes are slow, so a clip that includes them
+   warns in yellow once it is longer than 45 seconds and in red above
+   60 seconds. The **Settings** page (the Settings button in the top
+   bar) sets these options once for all new and imported clips
+   (persisted in `.data/defaults.json`); existing clips always keep
+   their own settings.
 5. **"Add clip"** starts a clip: it is created right away (at the
    playhead if you have not marked a range yet) and selected, and the
    app guides you - the timeline glows so you can set the exact times,
@@ -143,9 +143,8 @@ port).
    several jobs run in parallel (two at a time by default, raise it
    with the CLIPMAKER_CONCURRENCY env var).
    A front-and-center export view opens: an overall progress bar plus a
-   progress bar and stage text per clip (e.g. `share: 512p25
-   (8/12)` or `preview: 720p30 (1/2)`), and download links for every
-   finished file. While it is
+   progress bar and stage text per clip (e.g. `gif: 1000p25` or
+   `preview: 720p30 (1/2)`), and download links for every finished file. While it is
    working you can minimize it to a small pill in the bottom-right
    corner ("show" reopens it); when everything is done it stays open
    with the outputs until you close it. Any queued or running row has a
@@ -157,9 +156,9 @@ port).
    re-exports its parts and the combined file). Each row's files sit
    next to an **open folder** button that reveals the video's
    export folder in your file manager. Files are also written to
-   `out/<video-id>/` on disk, sharable copies in
-   `out/<video-id>/sharable/`, combined files in
-   `out/<video-id>/Compilations/`, and their previews in
+   `out/<video-id>/` on disk: the mp4 at the folder root, GIFs in
+   `out/<video-id>/gif/`, AVIFs in `out/<video-id>/avif/`, combined
+   files in `out/<video-id>/Compilations/`, and their previews in
    `out/<video-id>/Compilations/Preview/`. When the video's file name carries a
    broadcast date (e.g. a Twitch download named
    `twitch_user_2026-11-19 07-03-30_...`), the video id starts with it
@@ -266,19 +265,23 @@ original must stay in place, use "Add by path" instead.
   folder (moves the file into `uploads/`).
 - The app assumes it runs on the same machine as the videos (it cannot
   reach paths on other hosts).
-- GIFs are built in three stages (cut, palette, encode); the full-res
-  copy has no cap and can be large (a 10s 1080p GIF is easily 100 MB+).
-- The sharable copy is an MP4 with the clip's audio (the one meant for
-  sharing): the full-res cut scaled to the max edge, at the GIF/AVIF
-  frame rate, quality-based. The Mute toggle (or a source without
-  audio) leaves it silent. It shrinks automatically through ever smaller
-  sizes and slightly lower frame rates (alternating) until it fits the
-  size cap, and the job fails with an error if even the smallest rung
-  exceeds it.
+- GIFs are built in three stages (cut, palette, encode) and capped at
+  1000 px on the longest edge, but they can still get large (a 10s
+  1000px GIF is easily tens of MB).
+- The MP4 is capped at 512 MB: an encode that lands over the cap is
+  re-encoded at a lower bitrate automatically until it fits, and the
+  job fails with an error if it cannot fit even at the 250 kbit floor -
+  shorten the clip then. The Mute toggle (or a source without audio)
+  leaves it silent.
+- Solid black bars at a clip's edges (top/bottom/left/right) are
+  detected per clip at export time (one decode-only pass over the
+  clip's range) and cropped out of the export on the fly. Tilted crops
+  are skipped, and a crop is never shrunk below the app's 16 px minimum.
 - Animated AVIF needs an ffmpeg with an AV1 encoder (`libsvtav1` is
-  preferred, `libaom-av1` is the fallback); without one the AVIF jobs
-  fail with a clear error and the MP4/GIF exports are unaffected. AVIF
-  encodes are slower than GIFs but far smaller at the same quality.
+  preferred, `libaom-av1` is the fallback); without one the animated
+  export fails with a clear error after its GIF is on disk (MP4 exports
+  are unaffected). AVIF encodes are slower than GIFs but far smaller at
+  the same quality.
 - The preview copy of a combined file is not the finished file shrunk -
   it is a condensed cut: every part contributes its middle section
   (about 3 minutes of content total, 8-15s per part), re-encoded at a
@@ -298,6 +301,6 @@ original must stay in place, use "Add by path" instead.
 - Check the browser console and the terminal running the dev server for
   errors.
 - `bun test` runs the unit test suite; `bunx tsc --noEmit` typechecks.
-- Job errors and warnings are shown in the export view (e.g. a sharable
-  copy that could not be shrunk to the cap).
+- Job errors and warnings are shown in the export view (e.g. an mp4
+  that could not be shrunk under the 512 MB cap).
 - File issues to the repo's issue tracker.

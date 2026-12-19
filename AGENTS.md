@@ -22,10 +22,12 @@ restore it with:
 ## What it is
 
 A local web app that cuts clips from local videos and exports them as
-MP4, GIF, and animated AVIF: a full tier per format, ONE size-capped
-sharable mp4 per clip that includes any animated format, and combined
-compilations of same-note clips. Next.js 15 App Router, React 19,
-TypeScript, Tailwind v4 (hand-rolled UI, no component library). All
+MP4 - ONE file per clip, under 512 MB - and/or animated: ONE GIF (longest
+edge <= 1000 px) and ONE animated AVIF, each in its own subfolder. Solid
+black bars at a clip's edges are cropped out on the fly at export time,
+and same-note clips can be combined into compilations. Next.js 15 App
+Router, React 19, TypeScript, Tailwind v4 (hand-rolled UI, no component
+library). All
 ffmpeg work runs server-side; the browser only handles UI and download
 links.
 
@@ -96,8 +98,14 @@ Key invariants:
   route on every save AND by the runner after every done job
   (`saveTimestampsMirror`, best-effort).
 - **Duration checks share one tolerance**: `DURATION_TOLERANCE_FRAMES`
-  (1.5 frames of the OUTPUT fps) in runner.ts, used by the full-tier
-  check (miss = one retry) and the sharable check (miss = warning).
+  (1.5 frames of the OUTPUT fps) in runner.ts, used by the mp4/combined
+  checks (miss = one retry) and the preview check (miss = warning).
+- **Black bars are cropped at export time, not stored.** Every export
+  runs one decode-only cropdetect pass over the clip's own range (and one
+  per combined part); the solid black borders the median frame reports
+  are cropped out of the EXPORT's crop on the fly (lib/blackbar.ts) -
+  the stored clip crop never changes. Tilted crops skip the pass; a
+  detection leaving under half the frame is ignored.
 - **Job stages are structured, not free strings.** The runner builds
   `JobStage` objects (stages.ts); the export modal renders them through
   `stageText`, whose wording is pinned by `test/stages.test.ts`.
@@ -115,13 +123,15 @@ cross-file semantics that must not be lost:
   `dateFromVideoId`. Videos registered before that stay on their legacy
   random id and flat layout. `uploaded` marks files copied into
   `uploads/` (safe to delete).
-- `ClipSpec.anim { fps, maxMB, maxEdge }` drives GIF/AVIF AND the
-  sharable mp4 (the shared intermediate's frame rate; maxMB/maxEdge cap
-  the sharable tier, never upscaling). `fade` (default false) fades both
-  edges of EVERY tier. New and imported clips are created by
-  `defaultClip(note, defaults)` from the persisted `ClipDefaults`
-  (`.data/defaults.json`, validated by `toDefaults`); existing clips
-  keep their own settings.
+- `ClipSpec.formats` is `"mp4"` and/or `"animated"` (gif + avif are ONE
+  option, always together); `ClipSpec.anim { fps }` drives the animated
+  tier's shared intermediate and both of its outputs. `fade` (default
+  false) fades both edges of every tier. Legacy `gif`/`avif` format
+  entries and the old `anim.maxMB`/`anim.maxEdge` knobs migrate/are
+  dropped by `toClip`/`toDefaults` on read. New and imported clips are
+  created by `defaultClip(note, defaults)` from the persisted
+  `ClipDefaults` (`.data/defaults.json`, validated by `toDefaults`);
+  existing clips keep their own settings.
 - `Job.clips` (present only on combined jobs) is the same-name group;
   the job produces ONE mp4 compilation, `clip` = the group's first
   member (with `formats` forced to `["mp4"]` for display). `clipNo` is
@@ -129,9 +139,11 @@ cross-file semantics that must not be lost:
   queued/running/done/error; `stage` is the structured `JobStage` while
   running, null when settled (including on error). `outputs` entries
   are `{ kind, name, size, tier? }` under the video's export dir; for
-  dated videos `name` may be relative (`sharable/...`,
-  `Compilations/...`, `Compilations/Preview/...`); `tier` is absent on
-  old jobs (rows infer it).
+  dated videos `name` may be relative (`gif/...`, `avif/...`,
+  `Compilations/...`, `Compilations/Preview/...`, plus legacy
+  `sharable/...`); `tier` is carried by combined jobs (full/preview) and
+  legacy rows only - single-clip jobs carry one file per format and no
+  tier.
 
 ## Disk layout (all gitignored, created lazily)
 
@@ -144,8 +156,8 @@ cross-file semantics that must not be lost:
   the gotchas and docs/api.md.
 - `out/<videoId>/...` - per-video export dir. The dated-subfolder rule
   lives ONLY in `exportDir`/`outputPath` (jobFiles.ts): dated ids put
-  every export under `out/<videoId>/<date>/` (full tier at the folder
-  root, plus `sharable/`, `Compilations/`, `Compilations/Preview/`);
+  every export under `out/<videoId>/<date>/` (the mp4 at the folder
+  root, plus `gif/`, `avif/`, `Compilations/`, `Compilations/Preview/`);
   undated and legacy videos keep the flat layout. `timestamps.txt`
   (clips mirror) ALWAYS sits at the video root, rewritten on every clip
   save and after every done export job.
@@ -160,13 +172,18 @@ Full narrative and the exact argument recipes in
 **docs/export-recipes.md** (must-read, see above). Constraints that
 must stay visible at load time:
 
-- One shared full-res intermediate mp4 feeds EVERY animated tier; the
-  clip's fade is baked into that cut, so every tier derived from it
-  carries it. The intermediate and AVIF tiers keep the exact `anim.fps`;
-  the sharable ladder steps fps down (x5/6) on lower rungs; only the
-  GIF tier snaps (`gifSafeFps`).
-- The sharable mp4 walks a ping-pong rung ladder under `anim.maxMB`
-  (first rung under the cap wins, emergency rung, fail if still over).
+- The "animated" option produces ONE gif (longest edge <= `GIF_MAX_EDGE`,
+  1000 px, `edgeCap` - never upscaled) in `gif/` and ONE full-res avif
+  in `avif/`: one file per format, no sharable copy. One shared
+  full-res VIDEO-ONLY intermediate feeds both; the clip's fade is baked
+  into that cut; the intermediate and AVIF keep the exact `anim.fps`;
+  only the GIF tier snaps (`gifSafeFps`).
+- The mp4 tier is ONE file under `MP4_MAX_MB` (512 MB): an over-cap
+  encode re-encodes at the bitrate the measured size implies (`capKbit`
+  in bitrate.ts), up to three passes.
+- Every cut (single clips and each combined part) first runs one
+  decode-only cropdetect pass; the median frame's solid black borders
+  are cropped out of the export's crop on the fly (lib/blackbar.ts).
 - Combined exports ADD ONE compilation per same-note group (2+ parts)
   on top of the parts' individual exports, plus a middle-sections
   preview; a preview cap miss is a warning, never a failure.
@@ -262,7 +279,7 @@ here: `page.tsx` owns all state (components are presentational), and
 - `bun test` - unit tests over the pure libs (times, bitrate, avif,
   ladder, names, vodDate, crop, combine, args, clipsTxt, clips, types,
   jobs, stages, exportView, clipSession, layout, filmstrip, math,
-  dialogStack, ingest, range, jobFiles, ffmpeg's once).
+  dialogStack, ingest, range, jobFiles, blackbar, ffmpeg's once).
 - `bunx tsc --noEmit` - typecheck.
 - **docs/verification.md** - the end-to-end export and ingest
   verification procedures (run them against `bun run prod`: see the

@@ -260,12 +260,11 @@ home of the frontend conventions (AGENTS.md carries only a pointer).
   button on open and returns to its previous holder on close. The batch
   tri-state dot (spinner / ok / failed) in the header and in the pill
   is the shared `JobStateDot` (ExportModal.tsx). Header shows the
-  overall percentage (mean over jobs); each row shows a status chip,
+  overall percentage (mean over jobs);   each row shows a status chip,
   the stage text, a per-job bar, and the finished outputs as download
-  buttons (file name + size; when a job carries two outputs of the same
-  kind, a `full` / `sharable` tier chip tells them apart - the
-  the sharable one is the clip's sharable mp4); a `cancel` button
-  (queued/running rows only)
+  buttons (file name + size; a combined job carries two mp4 outputs -
+  a `full` / `preview` tier chip tells them apart, and legacy rows may
+  show `sharable`); a `cancel` button (queued/running rows only)
   calls `DELETE /api/jobs/[id]` and the row then settles as
   `error: "cancelled by user"`; a `retry` button (failed rows, anything
   except a user cancel) calls `POST /api/export` with the job's own
@@ -279,23 +278,24 @@ home of the frontend conventions (AGENTS.md carries only a pointer).
   when settled with at least one done; clears done/error jobs and
   dismisses the view when nothing but success remains).
 - **OptionsPanel sections**: clip options are grouped into titled
-  sections (Note, In/Out, Formats, MP4 video, GIF / AVIF, Crop) with
+  sections (Note, In/Out, Formats, MP4 video, Animated, Crop) with
   progressive disclosure - the Formats section holds the format pills
-  plus a "Fade in/out (0.5s)" checkbox (applies to every tier of the
-  clip, video + the mp4's audio; ClipQueue rows and the export plan
-  cards show a `fade` chip when it is on); the MP4 section (frame rate,
-  audio, quality) renders only when the clip's formats include mp4, and
-  the GIF / AVIF section (frame rate, sharable size cap, sharable max
-  edge) only when gif/avif is selected.
+  (MP4, ANIMATED) plus a "Fade in/out (0.5s)" checkbox (applies to every
+  tier of the clip, video + the mp4's audio; ClipQueue rows and the
+  export plan cards show a `fade` chip when it is on); the MP4 section
+  (frame rate, audio, quality) renders only when the clip's formats
+  include mp4, and the Animated section (frame rate only - the gif's
+  1000 px edge cap and the mp4's 512 MB cap are fixed) only when
+  animated is selected.
 - **Settings modal (new-clip defaults)**: the top bar's `Settings`
   button (`ml-auto`) opens `SettingsModal` - the Dialog-chrome modal
   for the persisted `ClipDefaults` (`.data/defaults.json`): an intro
   paragraph, a live one-line summary of the current settings
   (`defaultsSummary` in lib/types.ts, pure, unit-tested), and the
-  sections Formats (pills, at least one kept by `toggleFormatIn`, with
-  a hint per selected format), MP4 video (frame rate, audio,
-  source/manual quality + kbit input), and GIF / AVIF (frame rate, size
-  cap, max edge, the slow-encode note). Every change PUTs
+  sections Formats (pills MP4 / ANIMATED, at least one kept by
+  `toggleFormatIn`, with a hint per selected format), MP4 video (frame
+  rate, audio, source/manual quality + kbit input), and Animated
+  (frame rate, the slow-encode note). Every change PUTs
   `/api/defaults` immediately via the page's `saveDefaults` (no
   debounce); the page fetches the object on mount. `Reset to defaults`
   (btn-danger) asks a native `confirm()` first, then

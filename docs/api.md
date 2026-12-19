@@ -66,10 +66,12 @@ ffmpeg spawner, the export-dir path rule) live in AGENTS.md.
   (which removes its `.tmp/<id>/`; a queued job never created one).
   Returns `{ok: true, cancelled}` - `cancelled: false` when the job
   was already settled; 404 for an unknown id.
-  `GET /api/jobs/[id]/file?k=mp4|gif|avif&t=full|sharable|preview` (attachment
-  download; `k` picks the kind, `t` the tier - a link without `t`
-  keeps the first match; content-type per extension - `video/mp4`,
-  `image/gif`, `image/avif`; the filename header is the basename, so
-  sharable outputs with a relative `name` download cleanly). The file
-  is resolved through `outputPath` (out/<videoId>/ plus the dated
-  subfolder when the id carries one).
+  - `GET /api/jobs/[id]/file?k=mp4|gif|avif&t=...` (attachment
+  download; `k` picks the kind, `t` the tier - a combined job carries
+  `full`/`preview`, legacy rows may carry `sharable`, single-clip rows
+  carry one file per kind and no tier; a link without `t` keeps the
+  first match; content-type per extension - `video/mp4`, `image/gif`,
+  `image/avif`; the filename header is the basename, so outputs with a
+  relative `name` (gif/, avif/, Compilations/...) download cleanly).
+  The file is resolved through `outputPath` (out/<videoId>/ plus the
+  dated subfolder when the id carries one).
