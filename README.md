@@ -167,6 +167,12 @@ port).
    (`out/<video-id>/2026-11-19/`). In/out points keep their sub-second
    precision (shown to the millisecond in the clip list and timeline),
    and the exported clip starts on the exact frame at the in-point.
+   For extra debugging, the **Terminal** button in the top bar opens
+   the server's log as a terminal - every ffmpeg command that ran,
+   black-bar detections, cap retries, warnings and errors, filterable
+   by source (every export row has a **log** button that opens it
+   filtered to that job); the log lives in `.data/logs.log` and
+   survives restarts.
 
 Clicking a clip in the list jumps the player to that clip's start and
 selects it as a preview, and the timeline zooms in around the clip

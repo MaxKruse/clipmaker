@@ -84,6 +84,16 @@ Key invariants:
   the frame before the filter chain runs. The full rule (evened-box fit,
   sub-minimum crops on tiny frames, parity slack) is in
   docs/export-recipes.md and pinned by test/crop.test.ts.
+- **The terminal log has one home and one rule**: `logstore.ts`
+  appends JSONL lines to `.data/logs.log` (capped at 512 KB, oldest
+  lines dropped) and every reader goes through `readLogs`. It is
+  disk-backed on purpose: dev mode gives each API route its own module
+  registry, and an in-memory log would be per-route (and would not
+  survive the restart a post-mortem usually follows). Client code may
+  import the `LogLine` TYPE only - the module is server-only like
+  `jobFiles.ts`. Sources: `server`, `ffmpeg`, `ingest`,
+  `filmstrip:<videoId>`, `job:<jobId>`; `GET /api/logs?src=` filters a
+  source and everything below it.
 - **Progress events use `-progress pipe:1`**; only `runProgress` in
   ffmpeg.ts parses it (`run` does not) and it reports a 0..1 FRACTION
   (the UI multiplies by 100). It reads ONLY `out_time_us`: ffmpeg's
@@ -147,9 +157,10 @@ cross-file semantics that must not be lost:
 
 ## Disk layout (all gitignored, created lazily)
 
-- `.data/` - persisted session state: videos.json, jobs.json,
-  clips.json, defaults.json (each self-heals on load through its
-  validator).
+- `.data/` - persisted session state: videos.json, jobs.json, clips.json,
+  defaults.json (each self-heals on load through its validator), plus
+  logs.log - the terminal log (append-only, capped, oldest lines
+  dropped; survives restarts, never self-heals into the JSON files).
 - `uploads/<videoId>/<name>` - uploaded files.
 - `ingest/` - drop folder for huge files (user-created, relocatable via
   `CLIPMAKER_INGEST_DIR`); the next page load sweeps it. Behavior: see

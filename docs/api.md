@@ -58,6 +58,13 @@ ffmpeg spawner, the export-dir path rule) live in AGENTS.md.
   compilation export (see the recipe above); `clipNo` = the group's
   first clip's queue position. Requested singletons are skipped - their
   solo job above already covers them.
+- `GET /api/logs` - the server's terminal log: `{ lines }`, oldest
+  first, capped at `limit` (default 500, max 2000). `?src=` filters to
+  one source and everything below it (`job` matches every `job:<id>`
+  line, `job:<id>` only that job; the sources are `server`, `ffmpeg`,
+  `ingest`, `filmstrip:<videoId>`, `job:<jobId>`). The log itself is
+  `.data/logs.log` (append-only JSONL, capped, oldest lines dropped;
+  see lib/logstore.ts). The terminal modal polls this while open.
 - `GET /api/jobs` (newest batch first, clip order within a batch),
   `DELETE /api/jobs` (clear finished),
   `DELETE /api/jobs/[id]` - cancel one queued/running job: sets the

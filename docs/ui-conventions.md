@@ -304,6 +304,16 @@ home of the frontend conventions (AGENTS.md carries only a pointer).
   `defaultClip(note, defaults)`; existing clips keep their own
   settings, and "Add clip" with a clip selected still copies that
   clip's draft (the draft model is unchanged).
+- **Terminal log modal**: the top bar's `Terminal` button (left of
+  `Settings`) opens `LogModal` - the server log (lib/logstore.ts,
+  `.data/logs.log`) rendered as a terminal: monospace lines (timestamp,
+  source, level-colored message; `cmd` lines carry a `$` prompt), a
+  source filter select, and tail-follow that disengages when you scroll
+  up to read (the `follow` button re-engages it). The page owns the
+  state and polls `GET /api/logs` at the jobs poll rate while the modal
+  is open; the component is presentational. Every export row's `log`
+  button opens it filtered to that job (`job:<id>`); the filter select
+  offers every source the log shows plus "all activity".
 - **AVIF duration warning**: AV1 encodes are slow, so a clip whose
   formats include avif warns by length - yellow (`text-warn`) above
   45s, red (`text-danger`) above 60s. The OptionsPanel shows it in the

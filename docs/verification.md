@@ -22,6 +22,11 @@ see the dev-mode store gotcha in AGENTS.md.
   while the stored clip crop stays unchanged; a clip with no bars keeps
   its frame.
 - Confirm `GET /api/videos/<id>/file` answers 206 for a Range request.
+- The terminal log (top-bar `Terminal`, or `GET /api/logs`) shows the
+  job's walk: queued, the stage lines, the black-bar detection result
+  (or its absence), every ffmpeg command, cap/duration retries,
+  warnings, and the done/error line with output sizes; `?src=job:<id>`
+  filters to that job alone.
 - A combined export writes `Compilations/<note>-combined.mp4` (one
   file, all parts, 0.5s fades) plus
   `Compilations/Preview/<note>-Preview.mp4` (30fps, the
