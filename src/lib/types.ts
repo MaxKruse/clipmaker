@@ -135,11 +135,11 @@ export interface JobOutput {
   name: string;
   size: number;
   /**
-   * Legacy tier label (rows written before every format became one
-   * file): "full" = full-quality original, "sharable" = a clip's
-   * size-capped mp4, "preview" = a compilation's middle-sections
-   * file. New rows carry no tier - there is exactly one file per
-   * format.
+   * Tier label. Combined jobs keep it (their TWO mp4 outputs - the
+   * compilation "full" and the middle-sections "preview" - are told
+   * apart by it on download); legacy rows carry it too ("sharable" =
+   * the old size-capped clip mp4). Single-clip jobs carry none: every
+   * format is exactly one file.
    */
   tier?: "full" | "sharable" | "preview";
 }
